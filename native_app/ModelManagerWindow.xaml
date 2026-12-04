@@ -1,0 +1,64 @@
+<Window x:Class="VoiceWriterNative.ModelManagerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="모델 관리 (설치 · 삭제)" Width="800" Height="500"
+        WindowStartupLocation="CenterOwner"
+        Background="#0F1117" Foreground="#E6EDF3">
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <TextBlock x:Name="TxtStatus" Grid.Row="0" Margin="0,0,0,10" Foreground="#94A3B8"
+                   Text="배포본에는 모델이 포함되지 않습니다. 필요한 모델만 선택해 설치하거나 삭제할 수 있습니다."/>
+
+        <DataGrid x:Name="GridModels" Grid.Row="1" AutoGenerateColumns="False" IsReadOnly="True"
+                  CanUserAddRows="False" CanUserDeleteRows="False" HeadersVisibility="Column"
+                  Background="#131720" Foreground="#E6EDF3" RowBackground="#131720" AlternatingRowBackground="#171C28"
+                  GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#232A3B" BorderBrush="#262C3A"
+                  RowHeight="40">
+            <DataGrid.ColumnHeaderStyle>
+                <Style TargetType="DataGridColumnHeader">
+                    <Setter Property="Background" Value="#1A202E"/>
+                    <Setter Property="Foreground" Value="#CBD5E1"/>
+                    <Setter Property="FontWeight" Value="SemiBold"/>
+                    <Setter Property="Padding" Value="8,6"/>
+                    <Setter Property="BorderBrush" Value="#262C3A"/>
+                    <Setter Property="BorderThickness" Value="0,0,1,1"/>
+                </Style>
+            </DataGrid.ColumnHeaderStyle>
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="분류" Binding="{Binding Category}" Width="130"/>
+                <DataGridTextColumn Header="모델명" Binding="{Binding DisplayName}" Width="*"/>
+                <DataGridTextColumn Header="상태" Binding="{Binding StatusText}" Width="90"/>
+                <DataGridTextColumn Header="용량" Binding="{Binding SizeDisplay}" Width="95"/>
+                <DataGridTemplateColumn Header="작업" Width="155">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <Button Content="설치" Padding="10,3" Margin="0,0,6,0"
+                                        IsEnabled="{Binding CanInstall}"
+                                        Tag="{Binding Key}" Click="BtnInstall_Click"/>
+                                <Button Content="삭제" Padding="10,3"
+                                        IsEnabled="{Binding CanDelete}"
+                                        Tag="{Binding Key}" Click="BtnDelete_Click"/>
+                            </StackPanel>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <ProgressBar x:Name="BarDownload" Grid.Row="2" Height="10" Margin="0,10,0,6"
+                     Minimum="0" Maximum="100" Value="0" Visibility="Collapsed"
+                     Background="#1C212E" Foreground="#6366F1" BorderBrush="#2E374D"/>
+
+        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,6,0,0">
+            <Button Content="새로고침" Margin="0,0,8,0" Click="BtnRefresh_Click"/>
+            <Button Content="닫기" Click="BtnClose_Click"/>
+        </StackPanel>
+    </Grid>
+</Window>

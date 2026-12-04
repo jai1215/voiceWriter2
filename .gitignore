@@ -1,0 +1,31 @@
+# AI 모델 및 사용자 데이터 (배포/Git 제외 — 앱 내 [모델 관리]에서 다운로드)
+data/
+**/data/
+
+# Python 캐시 및 빌드 산출물
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.venv/
+venv/
+build/
+dist/
+*.spec
+*.egg-info/
+
+# .NET / WPF 빌드 및 배포 산출물
+native_app/bin/
+native_app/obj/
+native_app/publish/
+*.user
+*.suo
+.vs/
+
+# IDE / OS 임시 파일
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+*.log
+*.tmp
