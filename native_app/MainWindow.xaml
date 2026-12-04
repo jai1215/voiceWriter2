@@ -1,6 +1,7 @@
 <Window x:Class="VoiceWriterNative.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:core="clr-namespace:VoiceWriterNative.Core"
         Title="VoiceWriter Native v2.0 — Windows 음성 녹음 · 자막 · 번역"
         Width="1200" Height="850" MinWidth="1000" MinHeight="700"
         Background="#0F1117" Foreground="#E6EDF3"
@@ -279,16 +280,13 @@
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
-                        <DataGridTextColumn x:Name="ColTranslation" Header="한국어" Binding="{Binding TranslationText}" Width="*" Visibility="Collapsed">
-                            <DataGridTextColumn.ElementStyle>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="TextWrapping" Value="Wrap"/>
-                                    <Setter Property="VerticalAlignment" Value="Center"/>
-                                    <Setter Property="Margin" Value="4,4"/>
-                                    <Setter Property="Foreground" Value="#CBD5E1"/>
-                                </Style>
-                            </DataGridTextColumn.ElementStyle>
-                        </DataGridTextColumn>
+                        <DataGridTemplateColumn x:Name="ColTranslation" Header="한국어" Width="*" Visibility="Collapsed">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <core:SmoothTranslationCell TranslationText="{Binding TranslationText, Mode=OneWay}"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
                     </DataGrid.Columns>
                 </DataGrid>
             </Grid>

@@ -416,7 +416,7 @@ public sealed class OverlapMerger
         if (prev != text)
         {
             seg.Text = text;
-            if (seg.TranslationSource != text) seg.Translation = null;
+            // 기존 번역은 새 번역이 도착할 때까지 지우지 않고 유지하여 화면 번쩍임을 방지한다.
         }
         seg.Provisional = provisional;
         seg.StableLen = provisional ? ComputeStableCharLen(prev, text) : text.Length;

@@ -22,31 +22,50 @@ public partial class MainWindow : Window
         public override string ToString() => Label;
     }
 
-    public sealed class TranscriptRowVm
+    public sealed class TranscriptRowVm : INotifyPropertyChanged
     {
-        public required TranscriptSegment Segment { get; init; }
-        public string StartTimeText => SessionStorage.FormatTimestamp(Segment.Start);
-        public string StableText
+        private TranscriptSegment _segment = new();
+        public TranscriptSegment Segment => _segment;
+
+        private string _startTimeText = "";
+        public string StartTimeText { get => _startTimeText; private set { if (_startTimeText != value) { _startTimeText = value; Changed(nameof(StartTimeText)); } } }
+
+        private string _stableText = "";
+        public string StableText { get => _stableText; private set { if (_stableText != value) { _stableText = value; Changed(nameof(StableText)); } } }
+
+        private string _unstableText = "";
+        public string UnstableText { get => _unstableText; private set { if (_unstableText != value) { _unstableText = value; Changed(nameof(UnstableText)); } } }
+
+        private string _translationText = "";
+        public string TranslationText { get => _translationText; private set { if (_translationText != value) { _translationText = value; Changed(nameof(TranslationText)); } } }
+
+        public TranscriptRowVm(TranscriptSegment seg) => UpdateFrom(seg);
+
+        public void UpdateFrom(TranscriptSegment seg)
         {
-            get
+            _segment = seg;
+            StartTimeText = SessionStorage.FormatTimestamp(seg.Start);
+            var t = seg.Text ?? "";
+            if (!seg.Provisional)
             {
-                var t = Segment.Text ?? "";
-                if (!Segment.Provisional) return t;
-                int cut = Math.Clamp(Segment.StableLen, 0, t.Length);
-                return t[..cut];
+                StableText = t;
+                UnstableText = "";
             }
-        }
-        public string UnstableText
-        {
-            get
+            else
             {
-                var t = Segment.Text ?? "";
-                if (!Segment.Provisional) return "";
-                int cut = Math.Clamp(Segment.StableLen, 0, t.Length);
-                return t[cut..];
+                int cut = Math.Clamp(seg.StableLen, 0, t.Length);
+                StableText = t[..cut];
+                UnstableText = t[cut..];
             }
+            // 기존 번역이 이미 있고 새 세그먼트의 번역이 비어 있으면 유지(번쩍임 방지)
+            if (!string.IsNullOrWhiteSpace(seg.Translation))
+                TranslationText = seg.Translation.Trim();
+            else if (string.IsNullOrEmpty(_translationText))
+                TranslationText = "";
         }
-        public string TranslationText => Segment.Translation ?? "";
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+        private void Changed(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
     }
 
     public sealed class SessionRowVm : INotifyPropertyChanged
@@ -408,7 +427,7 @@ public partial class MainWindow : Window
             _viewedKind = "live";
             _viewedDoc = null;
             TxtCurrentSession.Text = $"녹음 중: {sid}";
-            SetTranscriptView(new List<TranscriptSegment>(), settings.TranslateEnToKo);
+            SetTranscriptView(new List<TranscriptSegment>(), settings.TranslateEnToKo, reset: true);
             TxtLiveStatus.Text = settings.LiveEnabled ? "● 녹음 중 · 실시간 자막 준비" : "● 녹음 중";
             TxtLiveLatency.Text = "자막 지연: -";
             RefreshSessionList();
@@ -738,16 +757,16 @@ public partial class MainWindow : Window
         if (doc is not null)
         {
             bool showTr = doc.TranslationRequested || doc.Segments.Any(s => !string.IsNullOrWhiteSpace(s.Translation));
-            SetTranscriptView(doc.Segments, showTr);
+            SetTranscriptView(doc.Segments, showTr, reset: true);
         }
         else
         {
-            SetTranscriptView(new List<TranscriptSegment>(), false);
+            SetTranscriptView(new List<TranscriptSegment>(), false, reset: true);
         }
         SyncUiStates();
     }
 
-    private void SetTranscriptView(List<TranscriptSegment> segs, bool showTranslation)
+    private void SetTranscriptView(List<TranscriptSegment> segs, bool showTranslation, bool reset = false)
     {
         var sv = FindVisualChild<ScrollViewer>(GridTranscript);
         bool atBottom = sv is null || sv.ScrollableHeight <= 0 || sv.VerticalOffset >= sv.ScrollableHeight - 24;
@@ -755,8 +774,18 @@ public partial class MainWindow : Window
         bool hasAnyTr = showTranslation || segs.Any(s => !string.IsNullOrWhiteSpace(s.Translation));
         ColTranslation.Visibility = hasAnyTr ? Visibility.Visible : Visibility.Collapsed;
 
-        _transcriptRows.Clear();
-        foreach (var s in segs) _transcriptRows.Add(new TranscriptRowVm { Segment = s });
+        if (reset) _transcriptRows.Clear();
+
+        // In-place 차분 업데이트: 기존 행을 Clear하지 않고 변경된 속성만 갱신하여 번쩍임 0%
+        int common = Math.Min(_transcriptRows.Count, segs.Count);
+        for (int i = 0; i < common; i++)
+            _transcriptRows[i].UpdateFrom(segs[i]);
+
+        for (int i = common; i < segs.Count; i++)
+            _transcriptRows.Add(new TranscriptRowVm(segs[i]));
+
+        while (_transcriptRows.Count > segs.Count)
+            _transcriptRows.RemoveAt(_transcriptRows.Count - 1);
 
         if (atBottom && _transcriptRows.Count > 0)
             GridTranscript.ScrollIntoView(_transcriptRows[^1]);
