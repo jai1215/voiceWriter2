@@ -123,9 +123,18 @@ internal sealed class SherpaMoonshineEngine : ILiveSttEngine
 
     public SherpaMoonshineEngine(string modelDir)
     {
+        // 이전 버전에서 .ort 확장자로 저장된 ONNX 파일이 있으면 자동 마이그레이션
+        var legacyOrt = Path.Combine(modelDir, "encoder_model.ort");
+        var encOnnx = Path.Combine(modelDir, "encode.int8.onnx");
+        if (!File.Exists(encOnnx) && File.Exists(legacyOrt))
+            File.Move(legacyOrt, encOnnx, overwrite: true);
+
         var cfg = new OfflineRecognizerConfig();
+        cfg.FeatConfig.SampleRate = 16000;
+        cfg.FeatConfig.FeatureDim = 80;
+        cfg.DecodingMethod = "greedy_search";
         cfg.ModelConfig.Moonshine.Preprocessor = Path.Combine(modelDir, "preprocess.onnx");
-        cfg.ModelConfig.Moonshine.Encoder = Path.Combine(modelDir, "encoder_model.ort");
+        cfg.ModelConfig.Moonshine.Encoder = encOnnx;
         cfg.ModelConfig.Moonshine.UncachedDecoder = Path.Combine(modelDir, "uncached_decode.int8.onnx");
         cfg.ModelConfig.Moonshine.CachedDecoder = Path.Combine(modelDir, "cached_decode.int8.onnx");
         cfg.ModelConfig.Tokens = Path.Combine(modelDir, "tokens.txt");
@@ -138,9 +147,11 @@ internal sealed class SherpaMoonshineEngine : ILiveSttEngine
     {
         if (audio16k.Length < 1600) return "";
         using var stream = _recognizer.CreateStream();
+        if (stream is null) return "";
         stream.AcceptWaveform(16000, audio16k);
         _recognizer.Decode(stream);
-        return string.Join(' ', (stream.Result.Text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Trim();
+        var raw = stream.Result?.Text ?? "";
+        return string.Join(' ', raw.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Trim();
     }
 
     public void Dispose() => _recognizer.Dispose();
@@ -156,6 +167,9 @@ internal sealed class SherpaSenseVoiceEngine : ILiveSttEngine
     public SherpaSenseVoiceEngine(string modelDir, string language)
     {
         var cfg = new OfflineRecognizerConfig();
+        cfg.FeatConfig.SampleRate = 16000;
+        cfg.FeatConfig.FeatureDim = 80;
+        cfg.DecodingMethod = "greedy_search";
         cfg.ModelConfig.SenseVoice.Model = Path.Combine(modelDir, "model.int8.onnx");
         cfg.ModelConfig.SenseVoice.Language = language is "ko" or "en" or "zh" or "ja" ? language : "";
         cfg.ModelConfig.SenseVoice.UseInverseTextNormalization = 1;
@@ -169,9 +183,10 @@ internal sealed class SherpaSenseVoiceEngine : ILiveSttEngine
     {
         if (audio16k.Length < 1600) return "";
         using var stream = _recognizer.CreateStream();
+        if (stream is null) return "";
         stream.AcceptWaveform(16000, audio16k);
         _recognizer.Decode(stream);
-        return SttEngineFactory.CleanSenseVoice(stream.Result.Text);
+        return SttEngineFactory.CleanSenseVoice(stream.Result?.Text ?? "");
     }
 
     public void Dispose() => _recognizer.Dispose();
@@ -187,6 +202,9 @@ internal sealed class SherpaParakeetEngine : ILiveSttEngine
     public SherpaParakeetEngine(string modelDir)
     {
         var cfg = new OfflineRecognizerConfig();
+        cfg.FeatConfig.SampleRate = 16000;
+        cfg.FeatConfig.FeatureDim = 80;
+        cfg.DecodingMethod = "greedy_search";
         cfg.ModelConfig.Transducer.Encoder = Path.Combine(modelDir, "encoder.int8.onnx");
         cfg.ModelConfig.Transducer.Decoder = Path.Combine(modelDir, "decoder.int8.onnx");
         cfg.ModelConfig.Transducer.Joiner = Path.Combine(modelDir, "joiner.int8.onnx");
@@ -201,9 +219,11 @@ internal sealed class SherpaParakeetEngine : ILiveSttEngine
     {
         if (audio16k.Length < 1600) return "";
         using var stream = _recognizer.CreateStream();
+        if (stream is null) return "";
         stream.AcceptWaveform(16000, audio16k);
         _recognizer.Decode(stream);
-        return string.Join(' ', (stream.Result.Text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Trim();
+        var raw = stream.Result?.Text ?? "";
+        return string.Join(' ', raw.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Trim();
     }
 
     public void Dispose() => _recognizer.Dispose();

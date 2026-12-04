@@ -40,7 +40,7 @@ public sealed class ModelManager
             SubDir: Path.Combine("sherpa", "moonshine-v2-medium"),
             Files: new[]
             {
-                new ModelFileSpec("encoder_model.ort", "https://huggingface.co/csukuangfj/sherpa-onnx-moonshine-base-en-int8/resolve/main/encode.int8.onnx"),
+                new ModelFileSpec("encode.int8.onnx", "https://huggingface.co/csukuangfj/sherpa-onnx-moonshine-base-en-int8/resolve/main/encode.int8.onnx"),
                 new ModelFileSpec("preprocess.onnx", "https://huggingface.co/csukuangfj/sherpa-onnx-moonshine-base-en-int8/resolve/main/preprocess.onnx"),
                 new ModelFileSpec("uncached_decode.int8.onnx", "https://huggingface.co/csukuangfj/sherpa-onnx-moonshine-base-en-int8/resolve/main/uncached_decode.int8.onnx"),
                 new ModelFileSpec("cached_decode.int8.onnx", "https://huggingface.co/csukuangfj/sherpa-onnx-moonshine-base-en-int8/resolve/main/cached_decode.int8.onnx"),
