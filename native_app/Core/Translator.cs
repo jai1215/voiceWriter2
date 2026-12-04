@@ -29,6 +29,11 @@ public sealed class EnToKoTranslator : IDisposable
     private NllbTokenizer? _tokenizer;
     private string? _loadedDir;
 
+    // QuickMT 상주 UTF-8 워커 프로세스 (모델 1회 로드 -> 초고속 번역 & 한글 인코딩 보장)
+    private readonly object _quickMtLock = new();
+    private System.Diagnostics.Process? _quickMtProc;
+    private string? _quickMtLoadedDir;
+
     public EnToKoTranslator(ModelManager models)
     {
         _models = models;
@@ -166,40 +171,90 @@ public sealed class EnToKoTranslator : IDisposable
         }
     }
 
-    private static string? TryTranslateQuickMtLocal(string text, string modelDir, CancellationToken ct)
+    private string? TryTranslateQuickMtLocal(string text, string modelDir, CancellationToken ct)
     {
-        try
+        lock (_quickMtLock)
         {
-            const string script =
-                "import sys, os, ctranslate2, sentencepiece as spm; " +
-                "d=sys.argv[1]; t=sys.stdin.read().strip(); " +
-                "tr=ctranslate2.Translator(d, device='cpu', compute_type='int8'); " +
-                "sp_s=spm.SentencePieceProcessor(model_file=os.path.join(d,'src.spm.model')); " +
-                "sp_t=spm.SentencePieceProcessor(model_file=os.path.join(d,'tgt.spm.model')); " +
-                "res=tr.translate_batch([sp_s.encode(t, out_type=str)], beam_size=4, max_decoding_length=256); " +
-                "print(sp_t.decode(res[0].hypotheses[0]))";
-
-            var psi = new System.Diagnostics.ProcessStartInfo("python", $"-c \"{script}\" \"{modelDir}\"")
+            ct.ThrowIfCancellationRequested();
+            try
             {
-                RedirectStandardInput = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                StandardInputEncoding = Encoding.UTF8,
-                StandardOutputEncoding = Encoding.UTF8
-            };
-            using var proc = System.Diagnostics.Process.Start(psi);
-            if (proc is null) return null;
-            proc.StandardInput.Write(text);
-            proc.StandardInput.Close();
-            var output = proc.StandardOutput.ReadToEnd().Trim();
-            proc.WaitForExit(15000);
-            return proc.ExitCode == 0 && !string.IsNullOrWhiteSpace(output) ? output : null;
+                if (_quickMtProc is null || _quickMtProc.HasExited || _quickMtLoadedDir != modelDir)
+                {
+                    StopQuickMtWorkerLocked();
+                    const string script =
+                        "import sys, os, json, ctranslate2, sentencepiece as spm; " +
+                        "sys.stdin.reconfigure(encoding='utf-8'); sys.stdout.reconfigure(encoding='utf-8'); " +
+                        "d=sys.argv[1]; " +
+                        "tr=ctranslate2.Translator(d, device='cpu', compute_type='int8', inter_threads=2, intra_threads=4); " +
+                        "sp_s=spm.SentencePieceProcessor(model_file=os.path.join(d,'src.spm.model')); " +
+                        "sp_t=spm.SentencePieceProcessor(model_file=os.path.join(d,'tgt.spm.model')); " +
+                        "print(json.dumps({'ready': True}), flush=True)\n" +
+                        "for line in sys.stdin:\n" +
+                        "  line=line.strip()\n" +
+                        "  if not line: continue\n" +
+                        "  req=json.loads(line)\n" +
+                        "  t=req.get('text','').strip()\n" +
+                        "  if not t:\n" +
+                        "    print(json.dumps({'ko': ''}, ensure_ascii=False), flush=True); continue\n" +
+                        "  res=tr.translate_batch([sp_s.encode(t, out_type=str)], beam_size=4, max_decoding_length=256, no_repeat_ngram_size=3)\n" +
+                        "  ko=sp_t.decode(res[0].hypotheses[0]).strip()\n" +
+                        "  print(json.dumps({'ko': ko}, ensure_ascii=False), flush=True)";
+
+                    var psi = new System.Diagnostics.ProcessStartInfo("python", $"-X utf8 -u -c \"{script}\" \"{modelDir}\"")
+                    {
+                        RedirectStandardInput = true,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        StandardInputEncoding = new UTF8Encoding(false),
+                        StandardOutputEncoding = new UTF8Encoding(false)
+                    };
+                    psi.Environment["PYTHONUTF8"] = "1";
+                    psi.Environment["PYTHONIOENCODING"] = "utf-8";
+
+                    var proc = System.Diagnostics.Process.Start(psi);
+                    if (proc is null) return null;
+                    var readyLine = proc.StandardOutput.ReadLine();
+                    if (string.IsNullOrEmpty(readyLine))
+                    {
+                        try { proc.Kill(); } catch { }
+                        proc.Dispose();
+                        return null;
+                    }
+                    _quickMtProc = proc;
+                    _quickMtLoadedDir = modelDir;
+                }
+
+                var reqJson = JsonSerializer.Serialize(new { text });
+                _quickMtProc.StandardInput.WriteLine(reqJson);
+                _quickMtProc.StandardInput.Flush();
+
+                var respLine = _quickMtProc.StandardOutput.ReadLine();
+                if (string.IsNullOrEmpty(respLine))
+                {
+                    StopQuickMtWorkerLocked();
+                    return null;
+                }
+                using var jdoc = JsonDocument.Parse(respLine);
+                return jdoc.RootElement.TryGetProperty("ko", out var koEl) ? koEl.GetString() : null;
+            }
+            catch
+            {
+                StopQuickMtWorkerLocked();
+                return null;
+            }
         }
-        catch
+    }
+
+    private void StopQuickMtWorkerLocked()
+    {
+        if (_quickMtProc is not null)
         {
-            return null;
+            try { if (!_quickMtProc.HasExited) _quickMtProc.Kill(); } catch { }
+            try { _quickMtProc.Dispose(); } catch { }
+            _quickMtProc = null;
+            _quickMtLoadedDir = null;
         }
     }
 
@@ -256,6 +311,7 @@ public sealed class EnToKoTranslator : IDisposable
     public void Dispose()
     {
         lock (_sessionLock) DisposeSessionsLocked();
+        lock (_quickMtLock) StopQuickMtWorkerLocked();
     }
 
     /// <summary>
