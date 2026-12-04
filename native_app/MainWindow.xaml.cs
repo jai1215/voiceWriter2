@@ -18,6 +18,7 @@ public partial class MainWindow : Window
     {
         public required string Value { get; init; }
         public required string Label { get; init; }
+        public bool IsEnabled { get; init; } = true;
         public override string ToString() => Label;
     }
 
@@ -117,6 +118,83 @@ public partial class MainWindow : Window
         _meterTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         _meterTimer.Tick += (_, _) => UpdateAudioMetersAndEta();
         _meterTimer.Start();
+
+        Loaded += (_, _) => WarnIfNoModelsInstalled();
+    }
+
+    private void WarnIfNoModelsInstalled()
+    {
+        bool anyInstalled = _models.ListAllStatuses().Any(s => s.Installed);
+        if (!anyInstalled)
+        {
+            var r = MessageBox.Show(
+                this,
+                "설치된 음성 인식 모델이 없습니다.\n상단 [모델 관리]에서 사용할 모델을 먼저 다운로드해 주세요.\n\n지금 모델 관리 창을 여시겠습니까?",
+                "모델 미설치 안내",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (r == MessageBoxResult.Yes)
+                BtnModelManager_Click(this, new RoutedEventArgs());
+        }
+    }
+
+    private void RefreshModelCombos()
+    {
+        var prevLive = GetComboValue(CmbLiveModel, "moonshine-v2-medium");
+        var prevFinal = GetComboValue(CmbFinalModel, "ggml-small");
+
+        var liveDefs = new (string Key, string Name)[]
+        {
+            ("moonshine-v2-medium", "Moonshine v2 Medium (245M · 기본)"),
+            ("sensevoice", "SenseVoice (다국어 · 초고속)"),
+            ("parakeet-tdt-v3", "Parakeet TDT v3 (0.6B · 최신)"),
+            ("zipformer-ko", "한국어 Zipformer (0.5초 스트리밍)"),
+            ("ggml-base", "Whisper base (Vulkan GPU)"),
+            ("ggml-small", "Whisper small (Vulkan GPU)"),
+            ("ggml-large-v3-turbo", "Whisper large-v3-turbo")
+        };
+
+        var liveItems = liveDefs.Select(d =>
+        {
+            bool ready = _models.IsModelReady(d.Key);
+            return new ComboItem
+            {
+                Value = d.Key,
+                Label = ready ? d.Name : $"[미설치] {d.Name}",
+                IsEnabled = ready
+            };
+        }).ToList();
+
+        CmbLiveModel.ItemsSource = liveItems;
+        var selLive = liveItems.FirstOrDefault(i => i.Value == prevLive && i.IsEnabled)
+                   ?? liveItems.FirstOrDefault(i => i.IsEnabled);
+        CmbLiveModel.SelectedItem = selLive;
+
+        var finalDefs = new (string Key, string Name)[]
+        {
+            ("ggml-base", "Whisper base"),
+            ("ggml-small", "Whisper small (기본)"),
+            ("ggml-medium", "Whisper medium"),
+            ("ggml-large-v3-turbo", "Whisper large-v3-turbo"),
+            ("ggml-large-v3", "Whisper large-v3"),
+            ("parakeet-tdt-v3", "Parakeet TDT v3 (초고속)")
+        };
+
+        var finalItems = finalDefs.Select(d =>
+        {
+            bool ready = _models.IsModelReady(d.Key);
+            return new ComboItem
+            {
+                Value = d.Key,
+                Label = ready ? d.Name : $"[미설치] {d.Name}",
+                IsEnabled = ready
+            };
+        }).ToList();
+
+        CmbFinalModel.ItemsSource = finalItems;
+        var selFinal = finalItems.FirstOrDefault(i => i.Value == prevFinal && i.IsEnabled)
+                    ?? finalItems.FirstOrDefault(i => i.IsEnabled);
+        CmbFinalModel.SelectedItem = selFinal;
     }
 
     private void PopulateSettingCombos()
@@ -129,18 +207,6 @@ public partial class MainWindow : Window
         };
         SelectCombo(CmbLanguage, "auto");
 
-        CmbLiveModel.ItemsSource = new[]
-        {
-            new ComboItem { Value = "moonshine-v2-medium", Label = "Moonshine v2 Medium (245M · 기본)" },
-            new ComboItem { Value = "sensevoice", Label = "SenseVoice (다국어 · 초고속)" },
-            new ComboItem { Value = "parakeet-tdt-v3", Label = "Parakeet TDT v3 (0.6B · 최신)" },
-            new ComboItem { Value = "zipformer-ko", Label = "한국어 Zipformer (0.5초 스트리밍)" },
-            new ComboItem { Value = "ggml-base", Label = "Whisper base (Vulkan GPU)" },
-            new ComboItem { Value = "ggml-small", Label = "Whisper small (Vulkan GPU)" },
-            new ComboItem { Value = "ggml-large-v3-turbo", Label = "Whisper large-v3-turbo" }
-        };
-        SelectCombo(CmbLiveModel, "moonshine-v2-medium");
-
         CmbLiveInterval.ItemsSource = new[]
         {
             new ComboItem { Value = "0.5", Label = "0.5초" },
@@ -151,16 +217,7 @@ public partial class MainWindow : Window
         };
         SelectCombo(CmbLiveInterval, "2.0");
 
-        CmbFinalModel.ItemsSource = new[]
-        {
-            new ComboItem { Value = "ggml-base", Label = "Whisper base" },
-            new ComboItem { Value = "ggml-small", Label = "Whisper small (기본)" },
-            new ComboItem { Value = "ggml-medium", Label = "Whisper medium" },
-            new ComboItem { Value = "ggml-large-v3-turbo", Label = "Whisper large-v3-turbo" },
-            new ComboItem { Value = "ggml-large-v3", Label = "Whisper large-v3" },
-            new ComboItem { Value = "parakeet-tdt-v3", Label = "Parakeet TDT v3 (초고속)" }
-        };
-        SelectCombo(CmbFinalModel, "ggml-small");
+        RefreshModelCombos();
 
         CmbSpeakers.ItemsSource = new[]
         {
@@ -286,6 +343,18 @@ public partial class MainWindow : Window
         if (settings.SystemEnabled && sysDev is null)
         {
             MessageBox.Show(this, "유효한 PC 소리(재생) 장치가 선택되지 않았습니다.", "입력 확인", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        if (settings.LiveEnabled && !_models.IsModelReady(settings.LiveModel))
+        {
+            var r = MessageBox.Show(
+                this,
+                "설치된 실시간 자막 모델이 없습니다.\n[모델 관리]에서 모델을 먼저 설치하거나, 상세 설정에서 [실시간 자막]을 끄고 원본만 녹음할 수 있습니다.\n\n지금 모델 관리 창을 여시겠습니까?",
+                "실시간 모델 미설치",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (r == MessageBoxResult.Yes)
+                BtnModelManager_Click(this, new RoutedEventArgs());
             return;
         }
         if (settings.LiveEnabled && settings.LiveModel == "zipformer-ko" && settings.Language == "en")
@@ -504,6 +573,7 @@ public partial class MainWindow : Window
             else if (ev.Type == "done")
             {
                 TxtJobStage.Text = "모델 설치 완료";
+                RefreshModelCombos();
                 _modelDialog?.UpdateDownloadStatus("모델 설치가 완료되었습니다.", 100, finished: true);
             }
             else if (ev.Type is "error" or "cancelled")
@@ -609,7 +679,20 @@ public partial class MainWindow : Window
     {
         e.Handled = true;
         if (sender is not Button btn || btn.Tag is not string sid) return;
-        var (ok, msg) = _jobs.Enqueue("transcribe", sid, CollectSettings(), $"전체 변환 ({sid})");
+        var settings = CollectSettings();
+        if (!_models.IsModelReady(settings.FinalModel))
+        {
+            var r = MessageBox.Show(
+                this,
+                "설치된 최종 변환 모델이 없습니다.\n[모델 관리]에서 Whisper 또는 Parakeet 모델을 먼저 설치해 주세요.\n\n지금 모델 관리 창을 여시겠습니까?",
+                "변환 모델 미설치",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (r == MessageBoxResult.Yes)
+                BtnModelManager_Click(this, new RoutedEventArgs());
+            return;
+        }
+        var (ok, msg) = _jobs.Enqueue("transcribe", sid, settings, $"전체 변환 ({sid})");
         if (!ok) MessageBox.Show(this, msg, "변환", MessageBoxButton.OK, MessageBoxImage.Information);
         RefreshSessionList();
         SyncUiStates();
@@ -710,6 +793,7 @@ public partial class MainWindow : Window
             {
                 Owner = this
             };
+            _modelDialog.Closed += (_, _) => RefreshModelCombos();
         }
         _modelDialog.RefreshList();
         _modelDialog.Show();

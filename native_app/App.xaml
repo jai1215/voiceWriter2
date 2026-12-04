@@ -187,6 +187,7 @@
             <Setter Property="Background" Value="#1C212E"/>
             <Setter Property="Foreground" Value="#E6EDF3"/>
             <Setter Property="Padding" Value="8,5"/>
+            <Setter Property="IsEnabled" Value="{Binding IsEnabled, FallbackValue=True}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ComboBoxItem">
@@ -201,6 +202,10 @@
                             <Trigger Property="IsSelected" Value="True">
                                 <Setter TargetName="Bd" Property="Background" Value="#312E81"/>
                                 <Setter Property="Foreground" Value="#FFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Foreground" Value="#525D73"/>
+                                <Setter TargetName="Bd" Property="Background" Value="#141821"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
