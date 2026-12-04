@@ -199,6 +199,9 @@ public sealed class LivePipeline
                 {
                     var (audio, sSec, eSec, newSamp) = buf.SnapshotWindow(10.0);
                     if (newSamp < 3200 && !finalPass) continue;
+                    // 새로 들어온 끝 구간이 사실상 무음(RMS < 0.004)이면 추론을 생략해 무음 환각 반복 방지
+                    if (!finalPass && !HasSpeechEnergy(audio, (int)Math.Min(audio.Length, Math.Max(16000, newSamp))))
+                        continue;
                     var text = _engine.TranscribeWindow(audio, _settings.Language);
                     if (!string.IsNullOrWhiteSpace(text))
                     {
@@ -212,6 +215,16 @@ public sealed class LivePipeline
                 _onError?.Invoke(SessionId, $"실시간 자막 처리 오류 (원본 녹음 지속): {ex.Message}");
             }
         }
+    }
+
+    private static bool HasSpeechEnergy(float[] audio, int tailSamples)
+    {
+        if (audio.Length == 0 || tailSamples <= 0) return false;
+        int start = Math.Max(0, audio.Length - tailSamples);
+        double sumSq = 0;
+        for (int i = start; i < audio.Length; i++) sumSq += audio[i] * audio[i];
+        double rms = Math.Sqrt(sumSq / (audio.Length - start));
+        return rms >= 0.004;
     }
 
     private void OnNewSegments(List<TranscriptSegment> segs, double latency)

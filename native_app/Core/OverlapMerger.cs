@@ -234,16 +234,46 @@ public sealed class OverlapMerger
         return t.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length >= MinCommitWords || t.Length >= MinCommitChars;
     }
 
+    private static bool IsNearDuplicateSentence(string a, string b)
+    {
+        var wa = a.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(NormToken).Where(x => x.Length > 0).ToArray();
+        var wb = b.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(NormToken).Where(x => x.Length > 0).ToArray();
+        if (wa.Length == 0 || wb.Length == 0) return false;
+
+        // 1. 정확히 같은 정규화 문장
+        if (wa.Length == wb.Length && wa.SequenceEqual(wb)) return true;
+
+        // 2. 짧은 쪽이 긴 쪽에 80% 이상 순서대로 포함되고 길이 차이가 크지 않으면 중복
+        var (shorter, longer) = wa.Length <= wb.Length ? (wa, wb) : (wb, wa);
+        if (shorter.Length >= 3)
+        {
+            double lcs = LcsMatchRatio(shorter, longer, longer.Length);
+            if (lcs >= 0.82 && (double)shorter.Length / longer.Length >= 0.65)
+                return true;
+        }
+        return false;
+    }
+
     private static List<string> GroupSentences(string text)
     {
         var raw = SentenceSplitRe.Split(text.Trim()).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).ToList();
-        if (raw.Count <= 1) return raw;
+        if (raw.Count == 0) return raw;
+
+        // 창 내부에서 디코더 환각으로 동일 문장이 연속 반복되는 경우 1개만 남기고 제거
+        var deduped = new List<string> { raw[0] };
+        for (int i = 1; i < raw.Count; i++)
+        {
+            if (!IsNearDuplicateSentence(deduped[^1], raw[i]))
+                deduped.Add(raw[i]);
+        }
+
+        if (deduped.Count <= 1) return deduped;
         var grouped = new List<string>();
         string buf = "";
-        for (int i = 0; i < raw.Count; i++)
+        for (int i = 0; i < deduped.Count; i++)
         {
-            var cand = string.IsNullOrEmpty(buf) ? raw[i] : $"{buf} {raw[i]}";
-            if (i == raw.Count - 1 || IsCompleteSentence(cand))
+            var cand = string.IsNullOrEmpty(buf) ? deduped[i] : $"{buf} {deduped[i]}";
+            if (i == deduped.Count - 1 || IsCompleteSentence(cand))
             {
                 grouped.Add(cand);
                 buf = "";
@@ -255,6 +285,22 @@ public sealed class OverlapMerger
         }
         if (!string.IsNullOrEmpty(buf)) grouped.Add(buf);
         return grouped;
+    }
+
+    private bool IsDuplicateOfRecentCommittedLocked(string source, string candidate, double currentEndSec)
+    {
+        // 최근 25초 이내 같은 소스의 최근 6개 확정 행과 중복/거의 동일하면 차단
+        int checkedCount = 0;
+        for (int i = _segments.Count - 1; i >= 0 && checkedCount < 6; i--)
+        {
+            var seg = _segments[i];
+            if (seg.Source != source || seg.Provisional) continue;
+            if (currentEndSec - seg.End > 25.0) break;
+            checkedCount++;
+            if (IsNearDuplicateSentence(seg.Text, candidate))
+                return true;
+        }
+        return false;
     }
 
     private static int ComputeStableCharLen(string prevText, string newText)
@@ -320,6 +366,8 @@ public sealed class OverlapMerger
             }
 
             var sentences = GroupSentences(combined);
+            // 최근 25초 이내 이미 확정된 문장과 동일/유사한 환각·중복 문장 제거
+            sentences = sentences.Where(s => !IsDuplicateOfRecentCommittedLocked(source, s, endSec)).ToList();
             if (sentences.Count == 0) return SortedCopyLocked();
 
             bool canCommitPrefix = sentences.Count > 1
