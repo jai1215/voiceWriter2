@@ -286,7 +286,8 @@
                         <DataGridTemplateColumn x:Name="ColTranslation" Header="한국어" Width="*" Visibility="Collapsed">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
-                                    <core:SmoothTranslationCell TranslationText="{Binding TranslationText, Mode=OneWay}"/>
+                                    <core:SmoothTranslationCell TranslationText="{Binding TranslationText, Mode=OneWay}"
+                                                                IsProvisional="{Binding IsProvisional, Mode=OneWay}"/>
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>

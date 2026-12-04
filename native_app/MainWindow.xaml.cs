@@ -39,12 +39,16 @@ public partial class MainWindow : Window
         private string _translationText = "";
         public string TranslationText { get => _translationText; private set { if (_translationText != value) { _translationText = value; Changed(nameof(TranslationText)); } } }
 
+        private bool _isProvisional;
+        public bool IsProvisional { get => _isProvisional; private set { if (_isProvisional != value) { _isProvisional = value; Changed(nameof(IsProvisional)); } } }
+
         public TranscriptRowVm(TranscriptSegment seg) => UpdateFrom(seg);
 
         public void UpdateFrom(TranscriptSegment seg)
         {
             _segment = seg;
             StartTimeText = SessionStorage.FormatTimestamp(seg.Start);
+            IsProvisional = seg.Provisional;
             var t = seg.Text ?? "";
             if (!seg.Provisional)
             {
