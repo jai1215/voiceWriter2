@@ -131,9 +131,12 @@
                 <TextBlock Grid.Row="4" Grid.Column="0" Text="연산 장치" VerticalAlignment="Center" Margin="0,0,8,0"/>
                 <ComboBox x:Name="CmbCompute" Grid.Row="4" Grid.Column="1" Margin="0,0,12,0"/>
 
-                <TextBlock Grid.Row="4" Grid.Column="2" Grid.ColumnSpan="4" VerticalAlignment="Center" Foreground="#818CF8"
+                <TextBlock Grid.Row="4" Grid.Column="2" Text="번역 모델" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <ComboBox x:Name="CmbTranslationModel" Grid.Row="4" Grid.Column="3" Margin="0,0,12,0"/>
+
+                <TextBlock Grid.Row="4" Grid.Column="4" Grid.ColumnSpan="2" VerticalAlignment="Center" Foreground="#818CF8"
                            FontWeight="SemiBold"
-                           Text="노트북 GPU 가속: Whisper 최종 변환은 Vulkan GPU(NVIDIA / AMD / Intel)를 자동 지원합니다."/>
+                           Text="Whisper GPU 가속: Vulkan(NVIDIA/AMD/Intel)"/>
             </Grid>
         </GroupBox>
 

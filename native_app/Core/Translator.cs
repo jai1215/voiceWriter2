@@ -13,7 +13,8 @@ namespace VoiceWriterNative.Core;
 /// </summary>
 public sealed class EnToKoTranslator : IDisposable
 {
-    public const string DefaultModelKey = "nllb-200-en-ko";
+    public const string DefaultModelKey = "quickmt-en-ko";
+    public const string OnnxModelKey = "nllb-200-en-ko";
     private const long EosTokenId = 2;
     private const long UnkTokenId = 3;
     private const int MaxGeneratedTokens = 128;
@@ -39,15 +40,22 @@ public sealed class EnToKoTranslator : IDisposable
         return LatinRe.IsMatch(text) && !HangulRe.IsMatch(text);
     }
 
-    public bool IsOfflineModelReady() => _models.IsModelReady(DefaultModelKey);
-
-    private void EnsureLoadedLocked()
+    public bool IsOfflineModelReady(string? modelKey = null)
     {
-        if (!IsOfflineModelReady())
-            throw new FileNotFoundException(
-                "오프라인 번역 모델(NLLB-200 En→Ko)이 설치되어 있지 않습니다. 상단 [모델 관리]에서 먼저 설치해 주세요.");
+        var key = string.IsNullOrWhiteSpace(modelKey) ? DefaultModelKey : modelKey;
+        return _models.IsModelReady(key);
+    }
 
-        var dir = _models.GetModelDir(DefaultModelKey);
+    public bool IsAnyOfflineModelReady() =>
+        _models.IsModelReady(DefaultModelKey) || _models.IsModelReady(OnnxModelKey);
+
+    private void EnsureOnnxLoadedLocked()
+    {
+        if (!_models.IsModelReady(OnnxModelKey))
+            throw new FileNotFoundException(
+                "오프라인 ONNX 번역 모델(NLLB-200 En→Ko)이 설치되어 있지 않습니다. [모델 관리]에서 설치해 주세요.");
+
+        var dir = _models.GetModelDir(OnnxModelKey);
         if (_encoder is not null && _decoder is not null && _tokenizer is not null && _loadedDir == dir)
             return;
 
@@ -66,18 +74,29 @@ public sealed class EnToKoTranslator : IDisposable
         _loadedDir = dir;
     }
 
-    public Task<string> TranslateOneAsync(string englishText, CancellationToken ct = default) =>
-        Task.Run(() => TranslateOne(englishText, ct), ct);
+    public Task<string> TranslateOneAsync(string englishText, string? modelKey = null, CancellationToken ct = default) =>
+        Task.Run(() => TranslateOne(englishText, modelKey, ct), ct);
 
-    public string TranslateOne(string englishText, CancellationToken ct = default)
+    public string TranslateOne(string englishText, string? modelKey = null, CancellationToken ct = default)
     {
         var q = (englishText ?? "").Trim();
         if (!IsEnglishOnly(q)) return "";
 
+        var key = string.IsNullOrWhiteSpace(modelKey) ? DefaultModelKey : modelKey;
+        if (key == DefaultModelKey && _models.IsModelReady(DefaultModelKey))
+        {
+            var quickRes = TryTranslateQuickMtLocal(q, _models.GetModelDir(DefaultModelKey), ct);
+            if (!string.IsNullOrEmpty(quickRes)) return quickRes;
+            if (!_models.IsModelReady(OnnxModelKey))
+                throw new InvalidOperationException(
+                    "QuickMT En→Ko 추론에 필요한 로컬 ctranslate2 런타임을 찾지 못했습니다. " +
+                    "Python 없이 순수 오프라인 번역을 쓰려면 [모델 관리]에서 'NLLB-200 600M En→Ko (ONNX)'를 설치해 주세요.");
+        }
+
         lock (_sessionLock)
         {
             ct.ThrowIfCancellationRequested();
-            EnsureLoadedLocked();
+            EnsureOnnxLoadedLocked();
 
             var tok = _tokenizer!;
             var enc = _encoder!;
@@ -147,13 +166,52 @@ public sealed class EnToKoTranslator : IDisposable
         }
     }
 
+    private static string? TryTranslateQuickMtLocal(string text, string modelDir, CancellationToken ct)
+    {
+        try
+        {
+            const string script =
+                "import sys, os, ctranslate2, sentencepiece as spm; " +
+                "d=sys.argv[1]; t=sys.stdin.read().strip(); " +
+                "tr=ctranslate2.Translator(d, device='cpu', compute_type='int8'); " +
+                "sp_s=spm.SentencePieceProcessor(model_file=os.path.join(d,'src.spm.model')); " +
+                "sp_t=spm.SentencePieceProcessor(model_file=os.path.join(d,'tgt.spm.model')); " +
+                "res=tr.translate_batch([sp_s.encode(t, out_type=str)], beam_size=4, max_decoding_length=256); " +
+                "print(sp_t.decode(res[0].hypotheses[0]))";
+
+            var psi = new System.Diagnostics.ProcessStartInfo("python", $"-c \"{script}\" \"{modelDir}\"")
+            {
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                StandardInputEncoding = Encoding.UTF8,
+                StandardOutputEncoding = Encoding.UTF8
+            };
+            using var proc = System.Diagnostics.Process.Start(psi);
+            if (proc is null) return null;
+            proc.StandardInput.Write(text);
+            proc.StandardInput.Close();
+            var output = proc.StandardOutput.ReadToEnd().Trim();
+            proc.WaitForExit(15000);
+            return proc.ExitCode == 0 && !string.IsNullOrWhiteSpace(output) ? output : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public async Task TranslateDocumentAsync(
         TranscriptDocument doc,
+        string? modelKey = null,
         Action<double>? onProgress = null,
         CancellationToken ct = default)
     {
+        var key = string.IsNullOrWhiteSpace(modelKey) ? DefaultModelKey : modelKey;
         doc.TranslationRequested = true;
-        doc.TranslationModel = DefaultModelKey;
+        doc.TranslationModel = key;
         doc.TranslationError = null;
 
         var targets = new List<int>();
@@ -169,7 +227,7 @@ public sealed class EnToKoTranslator : IDisposable
                 ct.ThrowIfCancellationRequested();
                 int idx = targets[k];
                 var src = doc.Segments[idx].Text.Trim();
-                var ko = await TranslateOneAsync(src, ct);
+                var ko = await TranslateOneAsync(src, key, ct);
                 if (!string.IsNullOrEmpty(ko))
                 {
                     doc.Segments[idx].Translation = ko;

@@ -234,7 +234,7 @@ public sealed class LivePipeline
                 {
                     try
                     {
-                        var ko = await _translator.TranslateOneAsync(srcText);
+                        var ko = await _translator.TranslateOneAsync(srcText, _settings.TranslationModel);
                         if (!string.IsNullOrEmpty(ko) && _merger.ApplyTranslation(sid, srcText, ko))
                         {
                             var updated = _merger.GetSegments();

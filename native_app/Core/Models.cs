@@ -48,6 +48,7 @@ public sealed class AppSettings
     public string SttCompute { get; set; } = "auto"; // auto, cpu, gpu
     public string DiarizationCompute { get; set; } = "auto";
     public bool TranslateEnToKo { get; set; } = false;
+    public string TranslationModel { get; set; } = "quickmt-en-ko"; // quickmt-en-ko | nllb-200-en-ko
     public bool ExcludeTimestampsOnExport { get; set; } = false;
     public bool SettingsExpanded { get; set; } = false;
 

@@ -34,18 +34,54 @@ public partial class ModelManagerWindow : Window
 
     public void RefreshList()
     {
-        bool busy = _jobs.HasActiveOrPendingJobs() || _isRecording();
+        bool recording = _isRecording();
+        var queuedModels = _jobs.GetQueuedModelInstallOrder();
         var statuses = _models.ListAllStatuses();
-        GridModels.ItemsSource = statuses.Select(s => new ModelRowVm
+
+        GridModels.ItemsSource = statuses.Select(s =>
         {
-            Key = s.Spec.Key,
-            Category = s.Spec.Category,
-            DisplayName = s.Spec.DisplayName,
-            StatusText = s.Installed ? "● 설치됨" : "미설치",
-            SizeDisplay = s.Installed ? s.SizeText : s.Spec.ApproxSizeText,
-            CanInstall = !s.Installed && !busy,
-            CanDelete = s.Installed && !busy
+            var mState = _jobs.GetModelInstallState(s.Spec.Key);
+            string stText;
+            if (s.Installed) stText = "● 설치됨";
+            else if (mState == "running") stText = "설치 중...";
+            else if (mState == "queued") stText = $"대기 #{queuedModels.IndexOf(s.Spec.Key) + 1}";
+            else stText = "미설치";
+
+            return new ModelRowVm
+            {
+                Key = s.Spec.Key,
+                Category = s.Spec.Category,
+                DisplayName = s.Spec.DisplayName,
+                StatusText = stText,
+                SizeDisplay = s.Installed ? s.SizeText : s.Spec.ApproxSizeText,
+                // 설치는 대기열에 여러 개 쌓을 수 있음! (이미 설치됐거나 대기/설치 중이면 비활성)
+                CanInstall = !s.Installed && mState == "idle",
+                CanDelete = s.Installed && !recording && mState == "idle"
+            };
         }).ToList();
+
+        bool anyRecMissing = ModelManager.RecommendedModelKeys.Any(
+            k => !_models.IsModelReady(k) && _jobs.GetModelInstallState(k) == "idle");
+        BtnInstallRecommended.IsEnabled = anyRecMissing;
+    }
+
+    private void BtnInstallRecommended_Click(object sender, RoutedEventArgs e)
+    {
+        var settings = _getSettings();
+        int added = 0;
+        foreach (var key in ModelManager.RecommendedModelKeys)
+        {
+            if (_models.IsModelReady(key)) continue;
+            if (_jobs.GetModelInstallState(key) != "idle") continue;
+            var spec = ModelManager.FindSpec(key);
+            var (ok, _) = _jobs.Enqueue("install_model", "", settings, $"모델 설치 ({spec?.DisplayName ?? key})", modelKey: key);
+            if (ok) added++;
+        }
+        if (added == 0)
+            TxtStatus.Text = "추천 모델 3종(Moonshine · Whisper small · QuickMT En→Ko)이 이미 설치되었거나 대기열에 있습니다.";
+        else
+            TxtStatus.Text = $"추천 모델 {added}개를 설치 대기열에 추가했습니다. 순서대로 설치됩니다.";
+        RefreshList();
     }
 
     public void UpdateDownloadStatus(string stage, int percent, bool finished = false)

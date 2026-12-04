@@ -56,9 +56,15 @@
                      Minimum="0" Maximum="100" Value="0" Visibility="Collapsed"
                      Background="#1C212E" Foreground="#6366F1" BorderBrush="#2E374D"/>
 
-        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,6,0,0">
-            <Button Content="새로고침" Margin="0,0,8,0" Click="BtnRefresh_Click"/>
-            <Button Content="닫기" Click="BtnClose_Click"/>
-        </StackPanel>
+        <Grid Grid.Row="3" Margin="0,6,0,0">
+            <Button x:Name="BtnInstallRecommended" HorizontalAlignment="Left"
+                    Content="★ 추천 모델 설치하기 (Moonshine · Whisper small · QuickMT En→Ko)"
+                    Background="#312E81" BorderBrush="#6366F1" FontWeight="SemiBold"
+                    Click="BtnInstallRecommended_Click"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="새로고침" Margin="0,0,8,0" Click="BtnRefresh_Click"/>
+                <Button Content="닫기" Click="BtnClose_Click"/>
+            </StackPanel>
+        </Grid>
     </Grid>
 </Window>

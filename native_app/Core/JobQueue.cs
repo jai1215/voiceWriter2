@@ -97,6 +97,23 @@ public sealed class JobQueue : IDisposable
         lock (_lock) return _queue.Where(j => !string.IsNullOrEmpty(j.SessionId)).Select(j => j.SessionId).ToList();
     }
 
+    public List<string> GetQueuedModelInstallOrder()
+    {
+        lock (_lock) return _queue.Where(j => j.Kind == "install_model" && !string.IsNullOrEmpty(j.ModelKey)).Select(j => j.ModelKey!).ToList();
+    }
+
+    public string GetModelInstallState(string modelKey)
+    {
+        lock (_lock)
+        {
+            if (_currentJob is not null && _currentJob.Kind == "install_model" && _currentJob.ModelKey == modelKey)
+                return "running";
+            if (_queue.Any(j => j.Kind == "install_model" && j.ModelKey == modelKey))
+                return "queued";
+            return "idle";
+        }
+    }
+
     public (bool Ok, string Message) Enqueue(string kind, string sessionId, AppSettings settings, string label = "", string? modelKey = null)
     {
         var job = new JobItem
@@ -118,10 +135,12 @@ public sealed class JobQueue : IDisposable
                 if (_queue.Any(j => j.SessionId == sessionId))
                     return (false, "해당 세션의 작업이 이미 대기열에 있습니다.");
             }
-            else if (kind == "install_model")
+            else if (kind == "install_model" && !string.IsNullOrEmpty(modelKey))
             {
-                if (_currentJob is not null || _queue.Count > 0)
-                    return (false, "다른 변환 작업이 없을 때만 모델 설치를 시작할 수 있습니다.");
+                if (_currentJob?.Kind == "install_model" && _currentJob.ModelKey == modelKey)
+                    return (false, "해당 모델은 이미 설치 중입니다.");
+                if (_queue.Any(j => j.Kind == "install_model" && j.ModelKey == modelKey))
+                    return (false, "해당 모델은 이미 설치 대기열에 있습니다.");
             }
             _queue.Add(job);
         }
@@ -254,7 +273,7 @@ public sealed class JobQueue : IDisposable
             var (kind, doc) = _storage.LoadBestTranscript(job.SessionId);
             if (doc is null) throw new FileNotFoundException("번역할 전사 기록이 없습니다.");
             Report("영어 → 한국어 번역 중", 10);
-            await _translator.TranslateDocumentAsync(doc, frac => Report("영어 → 한국어 번역 중", 10 + (int)(frac * 85)), ct);
+            await _translator.TranslateDocumentAsync(doc, job.Settings.TranslationModel, frac => Report("영어 → 한국어 번역 중", 10 + (int)(frac * 85)), ct);
             if (kind == "final") _storage.SaveFinalTranscript(job.SessionId, doc);
             else _storage.SaveLiveTranscript(job.SessionId, doc, translated: true);
             Emit(new JobEvent("done", job.JobId, job.Kind, job.SessionId, Stage: "번역 완료", Percent: 100));
@@ -346,7 +365,7 @@ public sealed class JobQueue : IDisposable
                 Report("영어 → 한국어 번역 중", 86);
                 try
                 {
-                    await _translator.TranslateDocumentAsync(finalDoc, f => Report("영어 → 한국어 번역 중", 86 + (int)(f * 10)), ct);
+                    await _translator.TranslateDocumentAsync(finalDoc, job.Settings.TranslationModel, f => Report("영어 → 한국어 번역 중", 86 + (int)(f * 10)), ct);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {

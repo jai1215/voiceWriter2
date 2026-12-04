@@ -214,6 +214,26 @@ public partial class MainWindow : Window
         var selFinal = finalItems.FirstOrDefault(i => i.Value == prevFinal && i.IsEnabled)
                     ?? finalItems.FirstOrDefault(i => i.IsEnabled);
         CmbFinalModel.SelectedItem = selFinal;
+
+        var prevTrans = GetComboValue(CmbTranslationModel, "quickmt-en-ko");
+        var transDefs = new (string Key, string Name)[]
+        {
+            ("quickmt-en-ko", "QuickMT En→Ko (경량 · 고속 추천)"),
+            ("nllb-200-en-ko", "NLLB-200 600M En→Ko (오프라인 ONNX)")
+        };
+        var transItems = transDefs.Select(d =>
+        {
+            bool ready = _models.IsModelReady(d.Key);
+            return new ComboItem
+            {
+                Value = d.Key,
+                Label = ready ? d.Name : $"[미설치] {d.Name}",
+                IsEnabled = ready
+            };
+        }).ToList();
+        CmbTranslationModel.ItemsSource = transItems;
+        CmbTranslationModel.SelectedItem = transItems.FirstOrDefault(i => i.Value == prevTrans && i.IsEnabled)
+                                        ?? transItems.FirstOrDefault(i => i.IsEnabled);
     }
 
     private void PopulateSettingCombos()
@@ -295,6 +315,7 @@ public partial class MainWindow : Window
             SttCompute = GetComboValue(CmbCompute, "auto"),
             DiarizationCompute = GetComboValue(CmbCompute, "auto"),
             TranslateEnToKo = ChkTranslate.IsChecked == true,
+            TranslationModel = GetComboValue(CmbTranslationModel, "quickmt-en-ko"),
             ExcludeTimestampsOnExport = ChkExcludeTime.IsChecked == true
         };
     }
@@ -325,12 +346,13 @@ public partial class MainWindow : Window
     {
         if (ChkTranslate.IsChecked == true)
         {
-            if (!_models.IsModelReady(EnToKoTranslator.DefaultModelKey))
+            var transKey = GetComboValue(CmbTranslationModel, "quickmt-en-ko");
+            if (!_models.IsModelReady(transKey))
             {
                 ChkTranslate.IsChecked = false;
                 var r = MessageBox.Show(
                     this,
-                    "오프라인 번역 모델(NLLB-200 En→Ko)이 설치되어 있지 않습니다.\n[모델 관리]에서 먼저 다운로드해 주세요.\n\n지금 모델 관리 창을 여시겠습니까?",
+                    "설치된 오프라인 번역 모델이 없습니다.\n[모델 관리]에서 QuickMT En→Ko 또는 NLLB-200 En→Ko 모델을 먼저 설치해 주세요.\n\n지금 모델 관리 창을 여시겠습니까?",
                     "번역 모델 미설치",
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Warning);
@@ -597,7 +619,13 @@ public partial class MainWindow : Window
 
         if (ev.Kind == "install_model")
         {
-            if (ev.Type is "started" or "progress")
+            if (ev.Type == "started")
+            {
+                TxtJobStage.Text = ev.Stage;
+                _modelDialog?.RefreshList();
+                _modelDialog?.UpdateDownloadStatus(ev.Stage, ev.Percent, finished: false);
+            }
+            else if (ev.Type == "progress")
             {
                 TxtJobStage.Text = ev.Stage;
                 _modelDialog?.UpdateDownloadStatus(ev.Stage, ev.Percent, finished: false);
@@ -606,7 +634,12 @@ public partial class MainWindow : Window
             {
                 TxtJobStage.Text = "모델 설치 완료";
                 RefreshModelCombos();
-                _modelDialog?.UpdateDownloadStatus("모델 설치가 완료되었습니다.", 100, finished: true);
+                bool morePending = _jobs.GetQueuedModelInstallOrder().Count > 0;
+                _modelDialog?.UpdateDownloadStatus(
+                    morePending ? "설치 완료 — 다음 대기 모델 설치를 시작합니다..." : "모든 모델 설치가 완료되었습니다.",
+                    100,
+                    finished: !morePending);
+                if (morePending) _modelDialog?.RefreshList();
             }
             else if (ev.Type is "error" or "cancelled")
             {
@@ -854,11 +887,12 @@ public partial class MainWindow : Window
     private void BtnTranslateSession_Click(object sender, RoutedEventArgs e)
     {
         if (string.IsNullOrEmpty(_viewedSessionId)) return;
-        if (!_models.IsModelReady(EnToKoTranslator.DefaultModelKey))
+        var settings = CollectSettings();
+        if (!_models.IsModelReady(settings.TranslationModel))
         {
             var r = MessageBox.Show(
                 this,
-                "오프라인 번역 모델(NLLB-200 En→Ko)이 설치되어 있지 않습니다.\n[모델 관리]에서 먼저 다운로드해 주세요.\n\n지금 모델 관리 창을 여시겠습니까?",
+                "설치된 오프라인 번역 모델이 없습니다.\n[모델 관리]에서 QuickMT En→Ko 또는 NLLB-200 En→Ko 모델을 먼저 설치해 주세요.\n\n지금 모델 관리 창을 여시겠습니까?",
                 "번역 모델 미설치",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning);
@@ -866,7 +900,7 @@ public partial class MainWindow : Window
                 BtnModelManager_Click(this, new RoutedEventArgs());
             return;
         }
-        var (ok, msg) = _jobs.Enqueue("translate", _viewedSessionId, CollectSettings(), $"번역 ({_viewedSessionId})");
+        var (ok, msg) = _jobs.Enqueue("translate", _viewedSessionId, settings, $"번역 ({_viewedSessionId})");
         if (!ok) MessageBox.Show(this, msg, "번역", MessageBoxButton.OK, MessageBoxImage.Information);
         RefreshSessionList();
         SyncUiStates();
@@ -1022,6 +1056,7 @@ public partial class MainWindow : Window
         CmbFinalModel.IsEnabled = editable;
         CmbSpeakers.IsEnabled = editable;
         CmbCompute.IsEnabled = editable;
+        CmbTranslationModel.IsEnabled = editable;
 
         ListSessions.IsEnabled = !isRec;
         BtnCancelJob.IsEnabled = hasJob;

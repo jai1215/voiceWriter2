@@ -129,6 +129,22 @@ public sealed class ModelManager
             ApproxSizeText: "~1.08 GB"
         ),
         new(
+            Key: "quickmt-en-ko",
+            Category: "번역 (영→한 · 오프라인)",
+            DisplayName: "QuickMT En→Ko (경량 · 고속 추천)",
+            SubDir: Path.Combine("translation", "quickmt-en-ko"),
+            Files: new[]
+            {
+                new ModelFileSpec("model.bin", "https://huggingface.co/quickmt/quickmt-en-ko/resolve/main/model.bin"),
+                new ModelFileSpec("config.json", "https://huggingface.co/quickmt/quickmt-en-ko/resolve/main/config.json"),
+                new ModelFileSpec("source_vocabulary.json", "https://huggingface.co/quickmt/quickmt-en-ko/resolve/main/source_vocabulary.json"),
+                new ModelFileSpec("target_vocabulary.json", "https://huggingface.co/quickmt/quickmt-en-ko/resolve/main/target_vocabulary.json"),
+                new ModelFileSpec("src.spm.model", "https://huggingface.co/quickmt/quickmt-en-ko/resolve/main/src.spm.model"),
+                new ModelFileSpec("tgt.spm.model", "https://huggingface.co/quickmt/quickmt-en-ko/resolve/main/tgt.spm.model")
+            },
+            ApproxSizeText: "~346 MB"
+        ),
+        new(
             Key: "nllb-200-en-ko",
             Category: "번역 (영→한 · 오프라인)",
             DisplayName: "NLLB-200 600M En→Ko (오프라인 ONNX int8)",
@@ -141,6 +157,13 @@ public sealed class ModelManager
             },
             ApproxSizeText: "~865 MB"
         )
+    };
+
+    public static IReadOnlyList<string> RecommendedModelKeys { get; } = new[]
+    {
+        "moonshine-v2-medium",
+        "ggml-small",
+        "quickmt-en-ko"
     };
 
     public ModelManager(AppPaths paths)
