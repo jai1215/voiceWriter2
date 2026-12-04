@@ -306,6 +306,19 @@ public partial class MainWindow : Window
     {
         if (ChkTranslate.IsChecked == true)
         {
+            if (!_models.IsModelReady(EnToKoTranslator.DefaultModelKey))
+            {
+                ChkTranslate.IsChecked = false;
+                var r = MessageBox.Show(
+                    this,
+                    "오프라인 번역 모델(NLLB-200 En→Ko)이 설치되어 있지 않습니다.\n[모델 관리]에서 먼저 다운로드해 주세요.\n\n지금 모델 관리 창을 여시겠습니까?",
+                    "번역 모델 미설치",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning);
+                if (r == MessageBoxResult.Yes)
+                    BtnModelManager_Click(this, new RoutedEventArgs());
+                return;
+            }
             SelectCombo(CmbLanguage, "en");
             if (GetComboValue(CmbLiveModel, "") == "zipformer-ko")
                 SelectCombo(CmbLiveModel, "sensevoice");
@@ -812,6 +825,18 @@ public partial class MainWindow : Window
     private void BtnTranslateSession_Click(object sender, RoutedEventArgs e)
     {
         if (string.IsNullOrEmpty(_viewedSessionId)) return;
+        if (!_models.IsModelReady(EnToKoTranslator.DefaultModelKey))
+        {
+            var r = MessageBox.Show(
+                this,
+                "오프라인 번역 모델(NLLB-200 En→Ko)이 설치되어 있지 않습니다.\n[모델 관리]에서 먼저 다운로드해 주세요.\n\n지금 모델 관리 창을 여시겠습니까?",
+                "번역 모델 미설치",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (r == MessageBoxResult.Yes)
+                BtnModelManager_Click(this, new RoutedEventArgs());
+            return;
+        }
         var (ok, msg) = _jobs.Enqueue("translate", _viewedSessionId, CollectSettings(), $"번역 ({_viewedSessionId})");
         if (!ok) MessageBox.Show(this, msg, "번역", MessageBoxButton.OK, MessageBoxImage.Information);
         RefreshSessionList();

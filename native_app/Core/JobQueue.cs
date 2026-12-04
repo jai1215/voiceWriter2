@@ -32,7 +32,7 @@ public sealed class JobQueue : IDisposable
 {
     private readonly SessionStorage _storage;
     private readonly ModelManager _models;
-    private readonly EnToKoTranslator _translator = new();
+    private readonly EnToKoTranslator _translator;
     private readonly Action<JobEvent> _onEvent;
 
     private readonly object _lock = new();
@@ -50,6 +50,7 @@ public sealed class JobQueue : IDisposable
     {
         _storage = storage;
         _models = models;
+        _translator = new EnToKoTranslator(models);
         _onEvent = onEvent;
         _runner = new Thread(RunnerLoop) { IsBackground = true, Name = "VoiceWriter-JobQueue" };
         _runner.Start();
@@ -156,6 +157,7 @@ public sealed class JobQueue : IDisposable
         _wake.Set();
         _runner.Join(3000);
         _wake.Dispose();
+        _translator.Dispose();
     }
 
     private JobItem? PickNextReadyLocked()

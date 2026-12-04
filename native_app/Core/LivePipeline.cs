@@ -70,7 +70,7 @@ public sealed class LivePipeline
     private readonly ConcurrentDictionary<string, SourceBuffer> _buffers = new();
     private readonly Dictionary<string, object> _streams = new();
     private readonly OverlapMerger _merger = new();
-    private readonly EnToKoTranslator _translator = new();
+    private readonly EnToKoTranslator _translator;
     private readonly ConcurrentDictionary<int, string> _lastTransSubmitted = new();
     private readonly CancellationTokenSource _cts = new();
     private readonly Stopwatch _sw = new();
@@ -90,6 +90,7 @@ public sealed class LivePipeline
         SessionId = sessionId;
         _storage = storage;
         _models = models;
+        _translator = new EnToKoTranslator(models);
         _settings = settings.Clone();
         _onSegments = onSegments;
         _onStatus = onStatus;
@@ -167,6 +168,7 @@ public sealed class LivePipeline
             _streams.Clear();
             try { _engine?.Dispose(); } catch { }
             _engine = null;
+            try { _translator.Dispose(); } catch { }
         }
     }
 

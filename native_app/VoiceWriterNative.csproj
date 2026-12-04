@@ -18,6 +18,8 @@
     <PackageReference Include="NAudio" Version="2.2.1" />
     <!-- 네이티브 C++ ONNX STT: Moonshine v2, SenseVoice, Parakeet TDT v3, 한국어 Zipformer -->
     <PackageReference Include="org.k2fsa.sherpa.onnx" Version="2.0.3" />
+    <!-- 오프라인 ONNX 번역 추론용 관리 래퍼 (sherpa-onnx의 onnxruntime.dll 공유, +0.3MB) -->
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.Managed" Version="1.20.1" />
     <!-- whisper.cpp 네이티브 바인딩 + CPU & 모든 노트북 GPU(NVIDIA/AMD/Intel) Vulkan 가속 -->
     <PackageReference Include="Whisper.net" Version="1.9.1" />
     <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />

@@ -127,6 +127,19 @@ public sealed class ModelManager
             SubDir: Path.Combine("whisper", "ggml-large-v3"),
             Files: new[] { new ModelFileSpec("ggml-large-v3-q5_0.bin", "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-q5_0.bin") },
             ApproxSizeText: "~1.08 GB"
+        ),
+        new(
+            Key: "nllb-200-en-ko",
+            Category: "번역 (영→한 · 오프라인)",
+            DisplayName: "NLLB-200 600M En→Ko (오프라인 ONNX int8)",
+            SubDir: Path.Combine("translation", "nllb-200-en-ko"),
+            Files: new[]
+            {
+                new ModelFileSpec("encoder_model_quantized.onnx", "https://huggingface.co/Xenova/nllb-200-distilled-600M/resolve/main/onnx/encoder_model_quantized.onnx"),
+                new ModelFileSpec("decoder_model_quantized.onnx", "https://huggingface.co/Xenova/nllb-200-distilled-600M/resolve/main/onnx/decoder_model_quantized.onnx"),
+                new ModelFileSpec("tokenizer.json", "https://huggingface.co/Xenova/nllb-200-distilled-600M/resolve/main/tokenizer.json")
+            },
+            ApproxSizeText: "~865 MB"
         )
     };
 
