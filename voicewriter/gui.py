@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QSplitter,
+    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -323,7 +324,7 @@ class VoiceWriterWindow(QMainWindow):
         root.setContentsMargins(12, 10, 12, 10)
         root.setSpacing(8)
 
-        # 1. 상단: 입력 장치 + 녹음 조작 + 추가 조작
+        # 자막 표시 도구와 녹음 입력을 분리한다.
         top_row = QHBoxLayout()
         top_row.setSpacing(10)
 
@@ -332,8 +333,6 @@ class VoiceWriterWindow(QMainWindow):
         input_grid = QGridLayout(input_box)
         input_grid.setSpacing(6)
 
-        self.chk_mic = QCheckBox("마이크")
-        self.chk_mic.setChecked(self.settings.mic_enabled)
         self.cmb_mic = QComboBox()
         self.cmb_mic.setMinimumWidth(230)
         self.bar_mic = QProgressBar()
@@ -345,8 +344,6 @@ class VoiceWriterWindow(QMainWindow):
         self.lbl_mic_status = QLabel("녹음 시작 후 입력 표시")
         self.lbl_mic_status.setMinimumWidth(145)
 
-        self.chk_sys = QCheckBox("PC 소리")
-        self.chk_sys.setChecked(self.settings.system_enabled)
         self.cmb_sys = QComboBox()
         self.cmb_sys.setMinimumWidth(230)
         self.bar_sys = QProgressBar()
@@ -361,22 +358,25 @@ class VoiceWriterWindow(QMainWindow):
         self.btn_refresh_devices = QPushButton("장치 새로고침")
         self.btn_refresh_devices.clicked.connect(self._refresh_devices)
 
-        input_grid.addWidget(self.chk_mic, 0, 0)
+        input_grid.addWidget(QLabel("마이크"), 0, 0)
         input_grid.addWidget(self.cmb_mic, 0, 1)
         input_grid.addWidget(self.bar_mic, 0, 2)
         input_grid.addWidget(self.lbl_mic_status, 0, 3)
         input_grid.addWidget(self.btn_refresh_devices, 0, 4, 2, 1)
 
-        input_grid.addWidget(self.chk_sys, 1, 0)
+        input_grid.addWidget(QLabel("PC 소리"), 1, 0)
         input_grid.addWidget(self.cmb_sys, 1, 1)
         input_grid.addWidget(self.bar_sys, 1, 2)
         input_grid.addWidget(self.lbl_sys_status, 1, 3)
-        top_row.addWidget(input_box, stretch=3)
+        self.input_box = input_box
+        input_box.setVisible(self.settings.settings_expanded)
 
-        # 1-B. 녹음 조작 & 추가 조작 박스
-        ctrl_box = QGroupBox("녹음 및 작업")
-        ctrl_layout = QVBoxLayout(ctrl_box)
-        ctrl_layout.setSpacing(6)
+        self.cmb_input = QComboBox()
+        self.cmb_input.addItem("마이크 + PC 소리", (True, True))
+        self.cmb_input.addItem("PC 소리만", (False, True))
+        self.cmb_input.addItem("마이크만", (True, False))
+        self.cmb_input.setToolTip("녹음 입력")
+        self._set_combo_by_data(self.cmb_input, (self.settings.mic_enabled, self.settings.system_enabled))
 
         rec_row = QHBoxLayout()
         self.btn_record = QPushButton("● 녹음 시작")
@@ -399,13 +399,23 @@ class VoiceWriterWindow(QMainWindow):
         self.lbl_timer.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_timer.setMinimumWidth(86)
 
-        rec_row.addWidget(self.btn_record)
-        rec_row.addWidget(self.btn_pause)
-        rec_row.addWidget(self.btn_stop)
-        rec_row.addWidget(self.lbl_timer)
-        ctrl_layout.addLayout(rec_row)
+        self.btn_history = QPushButton("☰  대화 목록")
+        self.btn_history.setCheckable(True)
+        self.btn_history.toggled.connect(self._toggle_history)
+        self.lbl_current_session = QLabel("선택된 기록 없음")
+        self.lbl_current_session.setMinimumWidth(0)
+        self.lbl_current_session.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.btn_latest = QPushButton("↓ 최신 자막")
+        self.btn_latest.hide()
+        self.chk_original = QCheckBox("원문 함께 보기")
+        self.chk_original.setChecked(True)
+        self.chk_original.setToolTip("한국어 번역이 있는 문장의 원문 표시")
+        self.btn_smaller = QPushButton("가−")
+        self.btn_larger = QPushButton("가+")
+        self.lbl_size = QLabel("20px")
+        self.btn_smaller.clicked.connect(lambda: self._resize_captions(-2))
+        self.btn_larger.clicked.connect(lambda: self._resize_captions(2))
 
-        extra_row = QHBoxLayout()
         self.btn_import = QPushButton("파일 가져오기")
         self.btn_import.clicked.connect(self._on_import_file)
 
@@ -416,19 +426,18 @@ class VoiceWriterWindow(QMainWindow):
         self.chk_translate.setChecked(self.settings.translate_en_to_ko)
         self.chk_translate.toggled.connect(self._on_translate_toggled)
 
-        self.btn_toggle_settings = QPushButton("설정 펼치기 ▾")
+        self.btn_toggle_settings = QPushButton("설정 ▾")
         self.btn_toggle_settings.setCheckable(True)
         self.btn_toggle_settings.setChecked(self.settings.settings_expanded)
         self.btn_toggle_settings.toggled.connect(self._on_toggle_settings)
 
-        extra_row.addWidget(self.btn_import)
-        extra_row.addWidget(self.btn_prepare_models)
-        extra_row.addWidget(self.chk_translate)
-        extra_row.addWidget(self.btn_toggle_settings)
-        ctrl_layout.addLayout(extra_row)
-
-        top_row.addWidget(ctrl_box, stretch=2)
+        top_row.addWidget(self.btn_history)
+        top_row.addWidget(self.lbl_current_session, stretch=1)
+        for widget in (self.btn_latest, self.chk_original, self.btn_smaller, self.lbl_size,
+                       self.btn_larger, self.btn_import, self.btn_prepare_models, self.btn_toggle_settings):
+            top_row.addWidget(widget)
         root.addLayout(top_row)
+        root.addWidget(input_box)
 
         # 2. 접이식 설정 패널 (기본 접힘 — 명세서 2장)
         self.settings_panel = QGroupBox("상세 설정")
@@ -513,7 +522,7 @@ class VoiceWriterWindow(QMainWindow):
         # 3. 중앙 메인 영역: 왼쪽 기록 목록 + 오른쪽 대화 기록 표 & 도구
         splitter = QSplitter(Qt.Orientation.Horizontal)
 
-        left_panel = QWidget()
+        self.history_panel = left_panel = QWidget()
         left_layout = QVBoxLayout(left_panel)
         left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.setSpacing(6)
@@ -538,15 +547,17 @@ class VoiceWriterWindow(QMainWindow):
         folder_row.addWidget(btn_open_log)
         left_layout.addLayout(folder_row)
         splitter.addWidget(left_panel)
+        splitter.setChildrenCollapsible(False)
 
         right_panel = QWidget()
         right_layout = QVBoxLayout(right_panel)
         right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.setSpacing(6)
 
-        tools_row = QHBoxLayout()
-        self.lbl_current_session = QLabel("선택된 기록 없음")
-        tools_row.addWidget(self.lbl_current_session, stretch=1)
+        self.session_actions = QWidget()
+        tools_row = QHBoxLayout(self.session_actions)
+        tools_row.setContentsMargins(0, 0, 0, 0)
+        tools_row.setSpacing(5)
 
         self.btn_retranscribe = QPushButton("다시 변환")
         self.btn_retranscribe.clicked.connect(self._on_retranscribe)
@@ -568,16 +579,30 @@ class VoiceWriterWindow(QMainWindow):
         tools_row.addWidget(self.btn_rename_speakers)
         tools_row.addWidget(self.chk_exclude_time)
         tools_row.addWidget(self.btn_export)
-        right_layout.addLayout(tools_row)
+        rec_row.addWidget(self.cmb_input)
+        rec_row.addWidget(self.chk_translate)
+        rec_row.addStretch()
+        rec_row.addWidget(self.session_actions)
+        rec_row.addWidget(self.lbl_timer)
+        rec_row.addWidget(self.btn_record)
+        rec_row.addWidget(self.btn_pause)
+        rec_row.addWidget(self.btn_stop)
 
         self.transcript_table = TranscriptTableWidget()
+        self.chk_original.toggled.connect(self.transcript_table.set_show_original)
+        self.btn_latest.clicked.connect(self.transcript_table.scrollToBottom)
+        scroll = self.transcript_table.verticalScrollBar()
+        scroll.valueChanged.connect(self._sync_latest_button)
+        scroll.rangeChanged.connect(self._sync_latest_button)
         right_layout.addWidget(self.transcript_table, stretch=1)
 
         splitter.addWidget(right_panel)
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 3)
         splitter.setSizes([270, 900])
+        left_panel.hide()
         root.addWidget(splitter, stretch=1)
+        root.addLayout(rec_row)
 
         # 4. 하단 상태 표시 바 (녹음/자막 상태 + 대기 건수 + 작업 취소 — 변환 바는 기록 목록 항목 내부에 표시)
         status_frame = QFrame()
@@ -898,10 +923,10 @@ class VoiceWriterWindow(QMainWindow):
         mic_dev = self._selected_mic_device()
         sys_dev = self._selected_sys_device()
         return AppSettings(
-            mic_enabled=self.chk_mic.isChecked(),
+            mic_enabled=self.cmb_input.currentData()[0],
             mic_device_index=mic_dev.index if mic_dev else None,
             mic_device_name=mic_dev.name if mic_dev else "",
-            system_enabled=self.chk_sys.isChecked(),
+            system_enabled=self.cmb_input.currentData()[1],
             system_device_index=sys_dev.index if sys_dev else None,
             system_device_name=sys_dev.name if sys_dev else "",
             language=str(self.cmb_language.currentData() or "auto"),
@@ -954,9 +979,24 @@ class VoiceWriterWindow(QMainWindow):
                     self.cmb_sys.setCurrentIndex(i)
                     break
 
+    def _toggle_history(self, checked: bool) -> None:
+        self.history_panel.setVisible(checked)
+        self.btn_history.setText("☰  목록 접기" if checked else "☰  대화 목록")
+
+    def _resize_captions(self, delta: int) -> None:
+        table = self.transcript_table
+        table.set_caption_size(table.caption_size + delta)
+        self.lbl_size.setText(f"{table.caption_size}px")
+        self.btn_smaller.setEnabled(table.caption_size > 14)
+        self.btn_larger.setEnabled(table.caption_size < 30)
+
+    def _sync_latest_button(self) -> None:
+        self.btn_latest.setVisible(not self.transcript_table.is_at_bottom())
+
     def _on_toggle_settings(self, checked: bool) -> None:
+        self.input_box.setVisible(checked)
         self.settings_panel.setVisible(checked)
-        self.btn_toggle_settings.setText("설정 접기 ▴" if checked else "설정 펼치기 ▾")
+        self.btn_toggle_settings.setText("설정 ▴" if checked else "설정 ▾")
 
     def _on_translate_toggled(self, checked: bool) -> None:
         """번역을 켜면 영어로 맞추고 한국어 전용 모델은 설치된 영어 지원 모델로 변경한다."""
@@ -1043,7 +1083,8 @@ class VoiceWriterWindow(QMainWindow):
             self._viewed_transcript_kind = "live"
             self._viewed_transcript_data = None
             self.lbl_current_session.setText(f"녹음 중: {sid}")
-            self.transcript_table.clear_transcript(show_translation=settings.translate_en_to_ko)
+            self.chk_original.setEnabled(settings.translate_en_to_ko)
+            self.transcript_table.clear_transcript()
             self.lbl_live_status.setText("● 녹음 중" + (" · 실시간 자막 준비" if settings.live_enabled else ""))
             self.lbl_live_latency.setText("자막 지연: -")
             self._refresh_session_list()
@@ -1124,8 +1165,8 @@ class VoiceWriterWindow(QMainWindow):
     def _update_audio_meters(self) -> None:
         if self._recorder is not None and self._recorder.is_recording:
             self.lbl_timer.setText(format_duration_hms(self._recorder.elapsed_seconds))
-            mic_text, mic_lv = self._recorder.get_input_status("microphone", enabled=self.chk_mic.isChecked())
-            sys_text, sys_lv = self._recorder.get_input_status("system", enabled=self.chk_sys.isChecked())
+            mic_text, mic_lv = self._recorder.get_input_status("microphone", enabled=self.cmb_input.currentData()[0])
+            sys_text, sys_lv = self._recorder.get_input_status("system", enabled=self.cmb_input.currentData()[1])
         else:
             mic_text, mic_lv = "녹음 시작 후 입력 표시", 0.0
             sys_text, sys_lv = "녹음 시작 후 입력 표시", 0.0
@@ -1145,10 +1186,7 @@ class VoiceWriterWindow(QMainWindow):
     def _on_live_segments(self, session_id: str, segments: list[dict[str, Any]], latency_sec: float) -> None:
         if session_id != self._viewed_session_id:
             return
-        self.transcript_table.set_transcript(
-            segments,
-            show_translation=self.chk_translate.isChecked(),
-        )
+        self.transcript_table.set_transcript(segments)
         if session_id == self._recording_session_id and latency_sec > 0:
             self.lbl_live_latency.setText(f"자막 지연: {latency_sec:.2f}초")
 
@@ -1441,9 +1479,11 @@ class VoiceWriterWindow(QMainWindow):
             show_tr = bool(data.get("translation_requested")) or any(
                 bool(str(s.get("translation", "")).strip()) for s in segs
             )
-            self.transcript_table.set_transcript(segs, spk_names, show_translation=show_tr)
+            self.chk_original.setEnabled(show_tr)
+            self.transcript_table.set_transcript(segs, spk_names)
         else:
-            self.transcript_table.clear_transcript(show_translation=False)
+            self.chk_original.setEnabled(False)
+            self.transcript_table.clear_transcript()
 
         self._sync_ui_states()
 
@@ -1587,12 +1627,16 @@ class VoiceWriterWindow(QMainWindow):
             self.btn_pause.setText("⏸ 일시정지")
         self.btn_stop.setEnabled(is_rec and (not in_trans))
 
+        self.btn_record.setVisible(not is_rec)
+        self.btn_pause.setVisible(is_rec)
+        self.btn_stop.setVisible(is_rec)
+        self.session_actions.setVisible(not is_rec and bool(self._viewed_session_id))
+
         # 녹음 진행 중 장치·설정 변경 비활성화
         editable = not is_rec
         for w in (
-            self.chk_mic,
+            self.cmb_input,
             self.cmb_mic,
-            self.chk_sys,
             self.cmb_sys,
             self.btn_refresh_devices,
             self.chk_translate,

@@ -398,6 +398,19 @@ def test_gui_window_smoke(tmp_path: Path):
         assert not win.chk_transcribe_on_stop.isChecked()  # 종료 후 전체 변환 기본 꺼짐
         assert win.cmb_final_model.currentData() == "small"
         assert not win.btn_pause.isEnabled()
+        assert win.history_panel.isHidden()
+        win.btn_history.click()
+        assert not win.history_panel.isHidden()
+        win.btn_history.click()
+        for index, expected in enumerate(((True, True), (False, True), (True, False))):
+            win.cmb_input.setCurrentIndex(index)
+            settings = win._collect_settings()
+            assert (settings.mic_enabled, settings.system_enabled) == expected
+        win.cmb_input.setCurrentIndex(0)
+        win.btn_smaller.click()
+        assert win.transcript_table.caption_size == 18
+        win.btn_larger.click()
+        assert win.transcript_table.caption_size == 20
 
         # 영어 → 한국어 토글 시 언어 영어 + Zipformer면 SenseVoice 전환 (명세서 8장)
         win._set_combo_by_data(win.cmb_live_model, "zipformer-ko")
@@ -434,3 +447,41 @@ def test_gui_window_smoke(tmp_path: Path):
     finally:
         win.job_manager.shutdown()
         win.close()
+
+
+def test_compact_transcript(monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+    from voicewriter.transcript_table import ROLE_TRANSLATION, TranscriptTableWidget
+
+    app = QApplication.instance() or QApplication([])
+    table = TranscriptTableWidget()
+    table.resize(840, 300)
+    table.show()
+    try:
+        rows = [dict(start=i, text="Please check the results.", translation="결과를 확인해 주세요.") for i in range(30)]
+        table.set_transcript(rows)
+        app.processEvents()
+        bilingual_height = table.rowHeight(0)
+        assert table.rowHeight(29) > bilingual_height
+        assert table.is_at_bottom()
+        table.set_show_original(False)
+        assert table.rowHeight(0) < bilingual_height
+        assert table.item(0, 1).data(ROLE_TRANSLATION) == rows[0]["translation"]
+        rows.append(dict(start=30, text="New caption", translation_source="Old", translation="이전 자막"))
+        table.set_transcript(rows)
+        assert table.rowHeight(29) == table.rowHeight(0)
+        assert not table.item(30, 1).data(ROLE_TRANSLATION)
+        assert table.item(30, 1).text() == "New caption"
+        table.set_show_original(True)
+        table.resize(225, 300)
+        QTest.qWait(150)
+        assert table.rowHeight(0) > bilingual_height
+        assert table.is_at_bottom()
+        table.scrollToTop()
+        rows.append(dict(start=31, text="Next"))
+        table.set_transcript(rows)
+        assert table.verticalScrollBar().value() == 0
+    finally:
+        table.close()

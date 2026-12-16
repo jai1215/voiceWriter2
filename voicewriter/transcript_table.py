@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from html import escape
+from math import ceil
 from typing import Any
 
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QAbstractTextDocumentLayout, QColor, QFont, QKeySequence, QPalette, QTextDocument
+from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtGui import QAbstractTextDocumentLayout, QColor, QFont, QKeySequence, QTextDocument
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -29,6 +30,7 @@ from voicewriter.storage import format_timestamp, resolve_speaker_display
 
 ROLE_STABLE_LEN = int(Qt.ItemDataRole.UserRole) + 10
 ROLE_PROVISIONAL = int(Qt.ItemDataRole.UserRole) + 11
+ROLE_TRANSLATION = int(Qt.ItemDataRole.UserRole) + 12
 
 
 class PartialItalicTextDelegate(QStyledItemDelegate):
@@ -39,22 +41,30 @@ class PartialItalicTextDelegate(QStyledItemDelegate):
         is_prov = bool(index.data(ROLE_PROVISIONAL))
         stable_len = index.data(ROLE_STABLE_LEN)
 
+        table = self.parent()
+        translation = index.data(ROLE_TRANSLATION) or ""
+        latest = index.row() == table.rowCount() - 1
+        primary = table.caption_size if latest else max(13, table.caption_size - 4)
+        original = max(12, table.caption_size - 6) if translation else primary
+
         doc = QTextDocument()
         doc.setDefaultFont(option.font)
-        doc.setDocumentMargin(4)
-
-        if is_prov:
-            split_at = max(0, min(len(text), int(stable_len or 0)))
-            stable_part = escape(text[:split_at])
-            unstable_part = escape(text[split_at:])
-            html = (
-                f'<span style="color:#e6edf3; font-style:normal;">{stable_part}</span>'
-                f'<span style="color:#8e9aaf; font-style:italic;">{unstable_part}</span>'
+        doc.setDocumentMargin(2)
+        html = ""
+        if translation:
+            html = f'<span style="font-size:{primary}px;color:#e6edf3;">{escape(translation)}</span>'
+            if latest:
+                html = f"<b>{html}</b>"
+        if not translation or table.show_original:
+            if translation:
+                html += "<br>"
+            split = max(0, min(len(text), int(stable_len or 0))) if is_prov else len(text)
+            color = "#a9b9ce" if translation else "#e6edf3"
+            html += (
+                f'<span style="font-size:{original}px;color:{color};">{escape(text[:split])}</span>'
+                f'<span style="font-size:{original}px;color:#acc8e8;font-style:italic;">{escape(text[split:])}</span>'
             )
-        else:
-            html = f'<span style="color:#e6edf3; font-style:normal;">{escape(text)}</span>'
-
-        doc.setHtml(html)
+        doc.setHtml(f"<b>{html}</b>" if latest and not translation else html)
         text_width = max(80, option.rect.width() - 8)
         doc.setTextWidth(text_width)
         return doc
@@ -68,6 +78,7 @@ class PartialItalicTextDelegate(QStyledItemDelegate):
 
         doc = self._build_document(opt, index)
         painter.save()
+        painter.setClipRect(opt.rect)
         # 세로 중앙 정렬
         doc_h = doc.size().height()
         y_off = opt.rect.top() + max(0.0, (opt.rect.height() - doc_h) / 2.0)
@@ -84,7 +95,7 @@ class PartialItalicTextDelegate(QStyledItemDelegate):
             if col_w > 0:
                 opt.rect.setWidth(col_w)
         doc = self._build_document(opt, index)
-        h = max(TABLE_MIN_ROW_HEIGHT_PX, int(doc.size().height()) + 8)
+        h = max(TABLE_MIN_ROW_HEIGHT_PX, ceil(doc.size().height()) + 3)
         return QSize(int(doc.idealWidth()) + 8, h)
 
 
@@ -122,13 +133,14 @@ class SegmentDetailDialog(QDialog):
 
 
 class TranscriptTableWidget(QTableWidget):
-    """시간 | 화자 | 텍스트 | (선택) 한국어 대화 기록 표."""
+    """시각과 번역·원문을 한 행으로 묶은 자막 보기."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._segments: list[dict[str, Any]] = []
         self._speaker_names: dict[str, str] = {}
-        self._show_translation = False
+        self.caption_size = 20
+        self.show_original = True
 
         font = QFont()
         font.setPointSize(TABLE_FONT_SIZE_PT)
@@ -137,33 +149,46 @@ class TranscriptTableWidget(QTableWidget):
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.setAlternatingRowColors(True)
+        self.setShowGrid(False)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.setWordWrap(True)
         self.verticalHeader().setVisible(False)
         self.verticalHeader().setDefaultSectionSize(TABLE_MIN_ROW_HEIGHT_PX)
         self.verticalHeader().setMinimumSectionSize(TABLE_MIN_ROW_HEIGHT_PX)
 
         self._text_delegate = PartialItalicTextDelegate(self)
-        self._configure_columns(show_translation=False)
+        self.setColumnCount(2)
+        self.setColumnWidth(0, 72)
+        self.setItemDelegateForColumn(1, self._text_delegate)
+        header = self.horizontalHeader()
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.hide()
+        self._reflow = QTimer(self)
+        self._reflow.setSingleShot(True)
+        self._reflow.timeout.connect(self._resize_rows)
+        header.sectionResized.connect(self._schedule_resize)
         self.cellDoubleClicked.connect(self._on_row_activated)
 
-    def _configure_columns(self, show_translation: bool) -> None:
-        self._show_translation = show_translation
-        if show_translation:
-            self.setColumnCount(3)
-            self.setHorizontalHeaderLabels(["시간", "텍스트", "한국어"])
-        else:
-            self.setColumnCount(2)
-            self.setHorizontalHeaderLabels(["시간", "텍스트"])
+    def _schedule_resize(self, column: int, old: int, new: int) -> None:
+        if column == 1 and old != new:
+            self._reflow.start(60)
 
-        self.setItemDelegateForColumn(1, self._text_delegate)
+    def _resize_rows(self) -> None:
+        follow = self.is_at_bottom()
+        self.resizeRowsToContents()
+        self.updateGeometries()
+        if follow:
+            self.scrollToBottom()
 
-        header = self.horizontalHeader()
-        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        header.setStretchLastSection(True)
-        self.setColumnWidth(0, 76)
-        if show_translation:
-            self.setColumnWidth(1, 440)
+    def set_caption_size(self, size: int) -> None:
+        self.caption_size = min(30, max(14, size))
+        self._resize_rows()
+        self.viewport().update()
+
+    def set_show_original(self, show: bool) -> None:
+        self.show_original = show
+        self._resize_rows()
+        self.viewport().update()
 
     def is_at_bottom(self) -> bool:
         sb = self.verticalScrollBar()
@@ -175,71 +200,51 @@ class TranscriptTableWidget(QTableWidget):
         self,
         segments: list[dict[str, Any]],
         speaker_names: dict[str, str] | None = None,
-        *,
-        show_translation: bool | None = None,
     ) -> None:
         """대화 기록을 표에 반영한다. 맨 아래를 보고 있을 때만 자동 스크롤한다 (명세서 6장)."""
         was_at_bottom = self.is_at_bottom()
         prev_scroll = self.verticalScrollBar().value()
 
+        previous = self._segments
         self._segments = [dict(s) for s in segments]
         self._speaker_names = dict(speaker_names or {})
-
-        has_any_trans = any(bool(str(s.get("translation", "")).strip()) for s in self._segments)
-        want_trans = bool(show_translation) or has_any_trans
-        if want_trans != self._show_translation:
-            self._configure_columns(want_trans)
 
         self.setUpdatesEnabled(False)
         try:
             self.setRowCount(len(self._segments))
             for row, seg in enumerate(self._segments):
-                time_str = format_timestamp(seg.get("start", 0.0))
-                text_str = str(seg.get("text", "")).strip()
-                trans_str = str(seg.get("translation", "")).strip()
-                is_provisional = bool(seg.get("provisional", False))
+                # 새 행이 추가되면 직전 마지막 행도 일반 글자 크기로 되돌린다.
+                if row < min(len(previous), len(segments)) - 1 and previous[row] == seg:
+                    continue
+                time_item = QTableWidgetItem(format_timestamp(seg.get("start", 0.0)))
+                time_item.setTextAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
+                time_item.setForeground(QColor("#68dfcb" if row == len(segments) - 1 else "#92a3bc"))
+                font = time_item.font()
+                font.setPixelSize(12)
+                time_item.setFont(font)
+                self.setItem(row, 0, time_item)
 
-                stable_len = seg.get("stable_len", 0) if is_provisional else len(text_str)
-
-                items = [
-                    QTableWidgetItem(time_str),
-                    QTableWidgetItem(text_str),
-                ]
-                if self._show_translation:
-                    items.append(QTableWidgetItem(trans_str))
-
-                for col, item in enumerate(items):
-                    if col == 0:
-                        item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                    else:
-                        item.setTextAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
-                    if col == 1:
-                        item.setData(ROLE_PROVISIONAL, is_provisional)
-                        item.setData(ROLE_STABLE_LEN, int(stable_len))
-                    elif is_provisional:
-                        f = item.font()
-                        f.setItalic(True)
-                        item.setFont(f)
-                        item.setForeground(QColor("#8e9aaf"))
-                    self.setItem(row, col, item)
-
+                text = str(seg.get("text") or "").strip()
+                item = QTableWidgetItem(text)
+                item.setData(ROLE_PROVISIONAL, bool(seg.get("provisional")))
+                item.setData(ROLE_STABLE_LEN, int(seg.get("stable_len") or 0))
+                if not seg.get("translation_source") or seg["translation_source"].strip() == text:
+                    item.setData(ROLE_TRANSLATION, str(seg.get("translation") or "").strip())
+                self.setItem(row, 1, item)
                 self.resizeRowToContents(row)
-                if self.rowHeight(row) < TABLE_MIN_ROW_HEIGHT_PX:
-                    self.setRowHeight(row, TABLE_MIN_ROW_HEIGHT_PX)
         finally:
             self.setUpdatesEnabled(True)
 
+        self.updateGeometries()
         if was_at_bottom and self.rowCount() > 0:
             self.scrollToBottom()
         else:
             self.verticalScrollBar().setValue(min(prev_scroll, self.verticalScrollBar().maximum()))
 
-    def clear_transcript(self, *, show_translation: bool = False) -> None:
+    def clear_transcript(self) -> None:
         self._segments = []
         self._speaker_names = {}
         self.setRowCount(0)
-        if show_translation != self._show_translation:
-            self._configure_columns(show_translation)
 
     def _on_row_activated(self, row: int, _col: int = 0) -> None:
         if 0 <= row < len(self._segments):
@@ -253,16 +258,16 @@ class TranscriptTableWidget(QTableWidget):
             dlg.exec()
 
     def copy_selected_rows(self) -> str:
-        """선택된 행들의 시간·화자·원문·번역을 탭 구분 텍스트로 클립보드에 복사한다 (명세서 10.1)."""
+        """선택된 행들의 시간·원문·번역을 탭 구분 텍스트로 클립보드에 복사한다 (명세서 10.1)."""
         selected_rows = sorted({idx.row() for idx in self.selectedIndexes()})
         if not selected_rows:
             return ""
         lines: list[str] = []
         for row in selected_rows:
-            cols: list[str] = []
-            for col in range(self.columnCount()):
-                item = self.item(row, col)
-                cols.append(item.text() if item is not None else "")
+            item = self.item(row, 1)
+            cols = [self.item(row, 0).text(), item.text()]
+            if item.data(ROLE_TRANSLATION):
+                cols.append(item.data(ROLE_TRANSLATION))
             lines.append("\t".join(cols))
         text = "\n".join(lines)
         clipboard = QApplication.clipboard()

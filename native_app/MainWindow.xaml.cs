@@ -37,18 +37,23 @@ public partial class MainWindow : Window
         public string UnstableText { get => _unstableText; private set { if (_unstableText != value) { _unstableText = value; Changed(nameof(UnstableText)); } } }
 
         private string _translationText = "";
-        public string TranslationText { get => _translationText; private set { if (_translationText != value) { _translationText = value; Changed(nameof(TranslationText)); } } }
+        public string TranslationText => _translationText;
+        public bool HasTranslation => _translationText.Length > 0;
+        public Visibility TranslationVisibility => HasTranslation ? Visibility.Visible : Visibility.Collapsed;
 
-        private bool _isProvisional;
-        public bool IsProvisional { get => _isProvisional; private set { if (_isProvisional != value) { _isProvisional = value; Changed(nameof(IsProvisional)); } } }
+        public bool IsLatest { get; private set; }
 
-        public TranscriptRowVm(TranscriptSegment seg) => UpdateFrom(seg);
+        public TranscriptRowVm(TranscriptSegment seg, bool latest) => UpdateFrom(seg, latest);
 
-        public void UpdateFrom(TranscriptSegment seg)
+        public void UpdateFrom(TranscriptSegment seg, bool latest)
         {
             _segment = seg;
             StartTimeText = SessionStorage.FormatTimestamp(seg.Start);
-            IsProvisional = seg.Provisional;
+            if (IsLatest != latest)
+            {
+                IsLatest = latest;
+                Changed(nameof(IsLatest));
+            }
             var t = seg.Text ?? "";
             if (!seg.Provisional)
             {
@@ -61,11 +66,16 @@ public partial class MainWindow : Window
                 StableText = t[..cut];
                 UnstableText = t[cut..];
             }
-            // 기존 번역이 이미 있고 새 세그먼트의 번역이 비어 있으면 유지(번쩍임 방지)
-            if (!string.IsNullOrWhiteSpace(seg.Translation))
-                TranslationText = seg.Translation.Trim();
-            else if (string.IsNullOrEmpty(_translationText))
-                TranslationText = "";
+            // 새 원문에 이전 번역이 붙어 있으면 최신 번역이 도착할 때까지 원문만 표시한다.
+            string translation = !string.IsNullOrEmpty(seg.TranslationSource) && seg.TranslationSource.Trim() != t.Trim()
+                ? "" : seg.Translation?.Trim() ?? "";
+            if (_translationText != translation)
+            {
+                _translationText = translation;
+                Changed(nameof(TranslationText));
+                Changed(nameof(HasTranslation));
+                Changed(nameof(TranslationVisibility));
+            }
         }
 
         public event PropertyChangedEventHandler? PropertyChanged;
@@ -119,6 +129,8 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<SessionRowVm> _sessionRows = new();
     private readonly Dictionary<string, SessionRowVm> _sessionRowMap = new();
     private readonly ObservableCollection<TranscriptRowVm> _transcriptRows = new();
+    private double _historyWidth = 300;
+    private int _captionSize = 20;
     private ModelManagerWindow? _modelDialog;
 
     public MainWindow()
@@ -132,6 +144,7 @@ public partial class MainWindow : Window
 
         ListSessions.ItemsSource = _sessionRows;
         GridTranscript.ItemsSource = _transcriptRows;
+        SetCaptionSize(_captionSize);
 
         PopulateSettingCombos();
         RefreshDevices();
@@ -243,6 +256,14 @@ public partial class MainWindow : Window
 
     private void PopulateSettingCombos()
     {
+        CmbInput.ItemsSource = new[]
+        {
+            new ComboItem { Value = "both", Label = "마이크 + PC 소리" },
+            new ComboItem { Value = "system", Label = "PC 소리만" },
+            new ComboItem { Value = "microphone", Label = "마이크만" }
+        };
+        SelectCombo(CmbInput, "both");
+
         CmbLanguage.ItemsSource = new[]
         {
             new ComboItem { Value = "auto", Label = "자동 감지" },
@@ -298,16 +319,19 @@ public partial class MainWindow : Window
     private static string GetComboValue(ComboBox cmb, string fallback) =>
         (cmb.SelectedItem as ComboItem)?.Value ?? fallback;
 
+    private bool MicEnabled => GetComboValue(CmbInput, "both") != "system";
+    private bool SystemEnabled => GetComboValue(CmbInput, "both") != "microphone";
+
     private AppSettings CollectSettings()
     {
         var mic = CmbMic.SelectedItem as AudioDeviceEntry;
         var sys = CmbSys.SelectedItem as AudioDeviceEntry;
         return new AppSettings
         {
-            MicEnabled = ChkMic.IsChecked == true,
+            MicEnabled = MicEnabled,
             MicDeviceId = mic?.Id ?? "",
             MicDeviceName = mic?.Name ?? "",
-            SystemEnabled = ChkSys.IsChecked == true,
+            SystemEnabled = SystemEnabled,
             SystemDeviceId = sys?.Id ?? "",
             SystemDeviceName = sys?.Name ?? "",
             Language = GetComboValue(CmbLanguage, "auto"),
@@ -344,8 +368,50 @@ public partial class MainWindow : Window
     {
         bool show = PanelSettings.Visibility != Visibility.Visible;
         PanelSettings.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        BtnToggleSettings.Content = show ? "설정 접기 ▴" : "설정 펼치기 ▾";
+        BtnToggleSettings.Content = show ? "설정 ▴" : "설정 ▾";
     }
+
+    private void BtnHistory_Click(object sender, RoutedEventArgs e)
+    {
+        bool open = HistoryPane.Visibility == Visibility.Collapsed;
+        if (!open) _historyWidth = HistoryColumn.ActualWidth;
+        HistoryColumn.MinWidth = open ? 260 : 0;
+        HistoryColumn.Width = new GridLength(open ? Math.Min(_historyWidth, ActualWidth * 0.5) : 0);
+        SplitColumn.Width = new GridLength(open ? 8 : 0);
+        HistoryPane.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        BtnHistory.Content = open ? "☰  목록 접기" : "☰  대화 목록";
+    }
+
+    private void BtnFont_Click(object sender, RoutedEventArgs e) =>
+        SetCaptionSize(_captionSize + (sender == BtnLarger ? 2 : -2));
+
+    private void SetCaptionSize(int size)
+    {
+        _captionSize = Math.Clamp(size, 14, 30);
+        GridTranscript.Resources["CurrentSize"] = (double)_captionSize;
+        GridTranscript.Resources["HistorySize"] = Math.Max(13.0, _captionSize - 4);
+        GridTranscript.Resources["SourceSize"] = Math.Max(12.0, _captionSize - 6);
+        TxtSize.Text = $"{_captionSize}px";
+        BtnSmaller.IsEnabled = _captionSize > 14;
+        BtnLarger.IsEnabled = _captionSize < 30;
+    }
+
+    private void Transcript_ScrollChanged(object sender, ScrollChangedEventArgs e)
+    {
+        if (e.OriginalSource is not ScrollViewer viewer) return;
+        double remaining = viewer.ScrollableHeight - viewer.VerticalOffset;
+        // 창 폭, 글꼴, 원문 표시가 바뀌어 줄 수가 늘어도 읽던 위치를 지킨다.
+        double oldRemaining = remaining - e.ExtentHeightChange + e.ViewportHeightChange + e.VerticalChange;
+        if (remaining > 4 && oldRemaining <= 4 && e.ExtentHeightChange > e.ViewportHeightChange)
+        {
+            viewer.ScrollToEnd();
+            return;
+        }
+        BtnLatest.Visibility = remaining > 4 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void BtnLatest_Click(object sender, RoutedEventArgs e) =>
+        FindVisualChild<ScrollViewer>(GridTranscript)?.ScrollToEnd();
 
     private void ChkTranslate_Changed(object sender, RoutedEventArgs e)
     {
@@ -556,8 +622,8 @@ public partial class MainWindow : Window
         if (_recorder is not null && _recorder.IsRecording)
         {
             TxtTimer.Text = SessionStorage.FormatDurationHms(_recorder.ElapsedSeconds);
-            var (mTxt, mLv) = _recorder.GetInputStatus("microphone", ChkMic.IsChecked == true);
-            var (sTxt, sLv) = _recorder.GetInputStatus("system", ChkSys.IsChecked == true);
+            var (mTxt, mLv) = _recorder.GetInputStatus("microphone", MicEnabled);
+            var (sTxt, sLv) = _recorder.GetInputStatus("system", SystemEnabled);
             TxtMicStatus.Text = mTxt;
             BarMic.Value = mLv * 100.0;
             TxtSysStatus.Text = sTxt;
@@ -820,26 +886,29 @@ public partial class MainWindow : Window
     private void SetTranscriptView(List<TranscriptSegment> segs, bool showTranslation, bool reset = false)
     {
         var sv = FindVisualChild<ScrollViewer>(GridTranscript);
-        bool atBottom = sv is null || sv.ScrollableHeight <= 0 || sv.VerticalOffset >= sv.ScrollableHeight - 24;
+        bool atBottom = reset || sv is null || sv.ScrollableHeight - sv.VerticalOffset <= 4;
 
         bool hasAnyTr = showTranslation || segs.Any(s => !string.IsNullOrWhiteSpace(s.Translation));
-        ColTranslation.Visibility = hasAnyTr ? Visibility.Visible : Visibility.Collapsed;
+        ChkOriginal.IsEnabled = hasAnyTr;
 
         if (reset) _transcriptRows.Clear();
 
         // In-place 차분 업데이트: 기존 행을 Clear하지 않고 변경된 속성만 갱신하여 번쩍임 0%
         int common = Math.Min(_transcriptRows.Count, segs.Count);
         for (int i = 0; i < common; i++)
-            _transcriptRows[i].UpdateFrom(segs[i]);
+            _transcriptRows[i].UpdateFrom(segs[i], i == segs.Count - 1);
 
         for (int i = common; i < segs.Count; i++)
-            _transcriptRows.Add(new TranscriptRowVm(segs[i]));
+            _transcriptRows.Add(new TranscriptRowVm(segs[i], i == segs.Count - 1));
 
         while (_transcriptRows.Count > segs.Count)
             _transcriptRows.RemoveAt(_transcriptRows.Count - 1);
 
         if (atBottom && _transcriptRows.Count > 0)
-            GridTranscript.ScrollIntoView(_transcriptRows[^1]);
+        {
+            if (sv is null) GridTranscript.ScrollIntoView(_transcriptRows[^1]);
+            else sv.ScrollToEnd();
+        }
     }
 
     private static T? FindVisualChild<T>(DependencyObject parent) where T : DependencyObject
@@ -1055,14 +1124,17 @@ public partial class MainWindow : Window
         bool viewedBusy = !string.IsNullOrEmpty(_viewedSessionId) && _jobs.IsSessionBusy(_viewedSessionId);
 
         BtnRecord.IsEnabled = !isRec && !inTr;
+        BtnRecord.Visibility = isRec ? Visibility.Collapsed : Visibility.Visible;
+        BtnPause.Visibility = BtnStop.Visibility = isRec ? Visibility.Visible : Visibility.Collapsed;
+        SessionActions.Visibility = !isRec && !string.IsNullOrEmpty(_viewedSessionId)
+            ? Visibility.Visible : Visibility.Collapsed;
         BtnPause.IsEnabled = isRec && !inTr;
         if (!isRec) BtnPause.Content = "⏸ 일시정지";
         BtnStop.IsEnabled = isRec && !inTr;
 
         bool editable = !isRec;
-        ChkMic.IsEnabled = editable;
+        CmbInput.IsEnabled = editable;
         CmbMic.IsEnabled = editable;
-        ChkSys.IsEnabled = editable;
         CmbSys.IsEnabled = editable;
         BtnRefreshDevices.IsEnabled = editable;
         ChkTranslate.IsEnabled = editable;
