@@ -174,6 +174,8 @@ public sealed class OverlapMerger
         var exNorm = exWords.Select(NormToken).ToArray();
         var incNorm = incWords.Select(NormToken).ToArray();
 
+        if (exNorm.Length == 1 && TokensSimilar(exNorm[0], incNorm[0])) return inc;
+
         if (exNorm.Length >= 2 && incNorm.Length >= 2)
         {
             bool startsAligned = false;
@@ -320,6 +322,25 @@ public sealed class OverlapMerger
         if (prefix.Length < newText.Length && newText[prefix.Length] == ' ')
             return prefix.Length + 1;
         return Math.Min(prefix.Length, newText.Length);
+    }
+
+    // Zipformer 결과는 현재 발화의 전체 수정본이다. 창 간 중복 제거를 적용하면 단어가 반복된다.
+    public List<TranscriptSegment> UpdateFromStream(string source, double startSec, double endSec, string text, bool endpoint)
+    {
+        lock (_lock)
+        {
+            if (_activeIdxBySource.TryGetValue(source, out int index))
+            {
+                var seg = _segments[index];
+                UpdateSegLocked(seg, string.IsNullOrEmpty(text) ? seg.Text : text, endSec, !endpoint);
+                if (endpoint) _activeIdxBySource.Remove(source);
+            }
+            else if (!string.IsNullOrEmpty(text))
+            {
+                AppendNewLocked(source, $"{SourceLabels.Get(source)} · 실시간 미리보기", startSec, endSec, text, !endpoint);
+            }
+            return SortedCopyLocked();
+        }
     }
 
     public List<TranscriptSegment> UpdateFromWindow(string source, double startSec, double endSec, string text, bool provisional = true)

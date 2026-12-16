@@ -12,7 +12,7 @@ public interface ILiveSttEngine : IDisposable
     string ComputeInfo { get; }
     string TranscribeWindow(float[] audio16k, string language);
     object? CreateStream() => null;
-    string FeedStream(object stream, float[] audio16k) => "";
+    (string Text, bool Endpoint) FeedStream(object stream, float[] audio16k, bool final) => ("", false);
 }
 
 public static class SttEngineFactory
@@ -254,20 +254,26 @@ internal sealed class SherpaZipformerEngine : ILiveSttEngine
 
     public object CreateStream() => _recognizer.CreateStream();
 
-    public string FeedStream(object streamObj, float[] audio16k)
+    public (string Text, bool Endpoint) FeedStream(object streamObj, float[] audio16k, bool final)
     {
         var stream = (OnlineStream)streamObj;
         if (audio16k.Length > 0) stream.AcceptWaveform(16000, audio16k);
+        if (final)
+        {
+            stream.AcceptWaveform(16000, new float[8000]);
+            stream.InputFinished();
+        }
         while (_recognizer.IsReady(stream)) _recognizer.Decode(stream);
         var text = _recognizer.GetResult(stream).Text ?? "";
-        if (_recognizer.IsEndpoint(stream)) _recognizer.Reset(stream);
-        return string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Trim();
+        bool endpoint = final || _recognizer.IsEndpoint(stream);
+        if (endpoint && !final) _recognizer.Reset(stream);
+        return (string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Trim(), endpoint);
     }
 
     public string TranscribeWindow(float[] audio16k, string language)
     {
         using var st = _recognizer.CreateStream();
-        return FeedStream(st, audio16k);
+        return FeedStream(st, audio16k, final: true).Text;
     }
 
     public void Dispose() => _recognizer.Dispose();

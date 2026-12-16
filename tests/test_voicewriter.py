@@ -421,6 +421,16 @@ def test_gui_window_smoke(tmp_path: Path):
         rows_after = list_manageable_models(m_paths)
         sv_after = next(r for r in rows_after if r["key"] == "sensevoice")
         assert sv_after["installed"] is False
+
+        tiny = get_model_dir(m_paths, "whisper-tiny")
+        tiny.mkdir(parents=True)
+        (tiny / "model.bin").write_bytes(b"test")
+        (tiny / "config.json").write_text("{}", encoding="utf-8")
+        win.chk_translate.setChecked(False)
+        win._set_combo_by_data(win.cmb_live_model, "zipformer-ko")
+        win.chk_translate.setChecked(True)
+        assert win.cmb_live_model.currentData() == "whisper-tiny"
+        assert win.cmb_live_interval.currentData() == 1.0
     finally:
         win.job_manager.shutdown()
         win.close()

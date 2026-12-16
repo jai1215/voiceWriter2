@@ -121,7 +121,6 @@ def resolve_stt_compute(
     - requested == "auto": 사용 가능한 GPU 자동 선택, 불가 시 CPU 폴백 및 사유 기록
     - requested == "cpu": CPU int8
     """
-    hw = hw or detect_hardware()
     req = (requested or "auto").lower()
 
     if req == "cpu":
@@ -133,6 +132,7 @@ def resolve_stt_compute(
             compute_type="int8",
         )
 
+    hw = hw or detect_hardware()
     if engine == "faster-whisper":
         cuda_ok = hw.ct2_cuda_count > 0
         if req == "cuda":

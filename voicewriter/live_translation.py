@@ -8,6 +8,7 @@ import threading
 from typing import Callable
 
 from voicewriter.config import AppPaths
+from voicewriter.models import is_model_ready
 from voicewriter.translation import QuickMTTranslator, is_english_only_text
 
 logger = logging.getLogger("voicewriter.live_translation")
@@ -61,6 +62,12 @@ class LiveTranslationWorker:
             self._thread.join(timeout=timeout)
 
     def _run(self) -> None:
+        # 첫 자막을 기다리는 동안 이미 설치된 번역기만 미리 로드한다.
+        if is_model_ready(self.paths, self.model_key):
+            try:
+                self._translator = QuickMTTranslator(self.paths, model_key=self.model_key)
+            except Exception:
+                logger.warning("번역기 사전 로드 실패, 첫 요청에서 재시도합니다.", exc_info=True)
         while not self._stop_event.is_set() or not self._queue.empty():
             try:
                 item = self._queue.get(timeout=0.3)

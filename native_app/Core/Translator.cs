@@ -171,7 +171,13 @@ public sealed class EnToKoTranslator : IDisposable
         }
     }
 
-    private string? TryTranslateQuickMtLocal(string text, string modelDir, CancellationToken ct)
+    public void PrepareQuickMt(CancellationToken ct)
+    {
+        if (_models.IsModelReady(DefaultModelKey))
+            TryTranslateQuickMtLocal(null, _models.GetModelDir(DefaultModelKey), ct);
+    }
+
+    private string? TryTranslateQuickMtLocal(string? text, string modelDir, CancellationToken ct)
     {
         lock (_quickMtLock)
         {
@@ -215,22 +221,23 @@ public sealed class EnToKoTranslator : IDisposable
 
                     var proc = System.Diagnostics.Process.Start(psi);
                     if (proc is null) return null;
-                    var readyLine = proc.StandardOutput.ReadLine();
+                    _quickMtProc = proc;
+                    proc.BeginErrorReadLine();
+                    var readyLine = proc.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30), ct).GetAwaiter().GetResult();
                     if (string.IsNullOrEmpty(readyLine))
                     {
-                        try { proc.Kill(); } catch { }
-                        proc.Dispose();
+                        StopQuickMtWorkerLocked();
                         return null;
                     }
-                    _quickMtProc = proc;
                     _quickMtLoadedDir = modelDir;
                 }
 
+                if (text is null) return "";
                 var reqJson = JsonSerializer.Serialize(new { text });
                 _quickMtProc.StandardInput.WriteLine(reqJson);
                 _quickMtProc.StandardInput.Flush();
 
-                var respLine = _quickMtProc.StandardOutput.ReadLine();
+                var respLine = _quickMtProc.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30), ct).GetAwaiter().GetResult();
                 if (string.IsNullOrEmpty(respLine))
                 {
                     StopQuickMtWorkerLocked();
@@ -242,6 +249,7 @@ public sealed class EnToKoTranslator : IDisposable
             catch
             {
                 StopQuickMtWorkerLocked();
+                ct.ThrowIfCancellationRequested();
                 return null;
             }
         }

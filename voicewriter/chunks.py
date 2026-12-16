@@ -133,6 +133,9 @@ def merge_active_text(existing: str, incoming: str) -> str:
     ex_norm = [_norm_token(w) for w in ex_words]
     inc_norm = [_norm_token(w) for w in inc_words]
 
+    if len(ex_norm) == 1 and _tokens_similar(ex_norm[0], inc_norm[0]):
+        return inc
+
     # Case A: existing이 incoming의 앞부분(수정·확장본)에 대부분 포함되는 경우
     #         (단, incoming의 시작이 existing의 시작과 맞물릴 때만 통째로 교체하여 앞부분 유실 방지)
     if len(ex_norm) >= 2 and len(inc_norm) >= 2:
@@ -272,14 +275,29 @@ class LiveAudioBuffer:
     window_sec: float = LIVE_MIN_CONTEXT_SEC
     _chunks: list[np.ndarray] = field(default_factory=list)
     _total_samples: int = 0
-    _window_start_sec: float = 0.0
     _last_processed_samples: int = 0
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
-    def append(self, audio_16k: np.ndarray) -> None:
+    def append(self, audio_16k: np.ndarray, elapsed_sec: float | None = None, *, streaming: bool = False) -> None:
         if audio_16k.size == 0:
             return
         with self._lock:
+            # WASAPI 재생 중단 중에는 콜백이 없다. 녹음 시간은 복원하되
+            # 긴 공백 전체를 메모리에 할당하거나 디코더에 보내지 않는다.
+            if self.source == "system" and elapsed_sec is not None:
+                gap = round(elapsed_sec * 16000) - self._total_samples - audio_16k.size
+                if gap > 4000:
+                    if self._total_samples == 0 or (
+                        not streaming and gap >= LIVE_SENTENCE_GAP_SEC * 16000
+                        and self._last_processed_samples == self._total_samples
+                    ):
+                        # 새 발화 앞에 이미 지난 무음을 붙이면 인식 시각이 앞당겨진다.
+                        self._chunks.clear()
+                        self._last_processed_samples += gap
+                    else:
+                        limit = LIVE_SENTENCE_GAP_SEC if streaming else self.window_sec
+                        self._chunks.append(np.zeros(min(gap, int(limit * 16000)), dtype=np.float32))
+                    self._total_samples += gap
             self._chunks.append(audio_16k.astype(np.float32, copy=False))
             self._total_samples += int(audio_16k.size)
 
@@ -287,35 +305,36 @@ class LiveAudioBuffer:
         with self._lock:
             return self._total_samples / 16000.0
 
-    def pop_new_audio(self) -> tuple[np.ndarray, float, float]:
+    def pop_new_audio(self, min_samples: int = 1) -> tuple[np.ndarray, float, float]:
         """스트리밍 엔진(Zipformer)용으로 마지막 처리 이후 새로 들어온 오디오만 꺼낸다."""
         with self._lock:
-            if not self._chunks:
-                return np.zeros(0, dtype=np.float32), self._window_start_sec, self._window_start_sec
+            if self._total_samples - self._last_processed_samples < min_samples:
+                end = self._last_processed_samples / 16000.0
+                return np.empty(0, dtype=np.float32), end, end
             merged = np.concatenate(self._chunks, axis=0)
             self._chunks = []
-            start_sec = self._last_processed_samples / 16000.0
-            self._last_processed_samples += int(merged.size)
+            start_sec = (self._total_samples - merged.size) / 16000.0
+            self._last_processed_samples = self._total_samples
             end_sec = self._last_processed_samples / 16000.0
             return merged, start_sec, end_sec
 
-    def snapshot_window(self, max_window_sec: float = LIVE_MIN_CONTEXT_SEC) -> tuple[np.ndarray, float, float, int]:
+    def snapshot_window(
+        self, max_window_sec: float = LIVE_MIN_CONTEXT_SEC, *, min_samples: int = 1
+    ) -> tuple[np.ndarray, float, float, int]:
         """비스트리밍 엔진(SenseVoice, Parakeet, Whisper)용으로 최근 문맥 창을 반환한다."""
         with self._lock:
-            if not self._chunks:
-                return np.zeros(0, dtype=np.float32), 0.0, 0.0, 0
-            merged = np.concatenate(self._chunks, axis=0)
             end_sec = self._total_samples / 16000.0
+            new_samples = self._total_samples - self._last_processed_samples
+            if new_samples < min_samples:
+                return np.empty(0, dtype=np.float32), end_sec, end_sec, 0
+            merged = np.concatenate(self._chunks, axis=0)
             max_samples = int(max(max_window_sec, LIVE_MIN_CONTEXT_SEC) * 16000)
             if merged.size > max_samples:
                 merged = merged[-max_samples:]
-                self._chunks = [merged]
-            else:
-                self._chunks = [merged]
+            self._chunks = [merged]
             start_sec = max(0.0, end_sec - (merged.size / 16000.0))
-            new_samples = max(0, self._total_samples - self._last_processed_samples)
             self._last_processed_samples = self._total_samples
-            return merged.copy(), start_sec, end_sec, new_samples
+            return merged, start_sec, end_sec, new_samples
 
 
 def should_split_row(
@@ -382,6 +401,22 @@ class LiveSegmentMerger:
         self._committed_tail_by_source: dict[str, str] = {}
         self._last_window_by_source: dict[str, str] = {}
         self._next_id = 1
+
+    def update_from_stream(
+        self, source: str, start_sec: float, end_sec: float, text: str, endpoint: bool
+    ) -> list[dict[str, Any]]:
+        """Zipformer는 발화 시작부터의 수정본을 반환한다. 끝점마다 새 행을 시작한다."""
+        with self._lock:
+            idx = self._active_idx_by_source.get(source)
+            if idx is not None:
+                seg = self._segments[idx]
+                self._update_seg_text_locked(seg, text or seg["text"], end_sec, provisional=not endpoint)
+                if endpoint:
+                    self._active_idx_by_source.pop(source)
+            elif text:
+                speaker = f"{SOURCE_LABELS.get(source, source)} · 실시간 미리보기"
+                self._append_new_locked(source, speaker, start_sec, end_sec, text, not endpoint)
+            return self._sorted_copy_locked()
 
     def update_from_window(
         self,

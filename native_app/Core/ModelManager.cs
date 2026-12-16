@@ -36,7 +36,7 @@ public sealed class ModelManager
         new(
             Key: "moonshine-v2-medium",
             Category: "실시간 STT",
-            DisplayName: "Moonshine v2 Medium (245M · 기본)",
+            DisplayName: "Moonshine Base (영어 전용 · 기본)",
             SubDir: Path.Combine("sherpa", "moonshine-v2-medium"),
             Files: new[]
             {
@@ -46,7 +46,7 @@ public sealed class ModelManager
                 new ModelFileSpec("cached_decode.int8.onnx", "https://huggingface.co/csukuangfj/sherpa-onnx-moonshine-base-en-int8/resolve/main/cached_decode.int8.onnx"),
                 new ModelFileSpec("tokens.txt", "https://huggingface.co/csukuangfj/sherpa-onnx-moonshine-base-en-int8/resolve/main/tokens.txt")
             },
-            ApproxSizeText: "~125 MB"
+            ApproxSizeText: "~274 MiB"
         ),
         new(
             Key: "sensevoice",
@@ -81,12 +81,20 @@ public sealed class ModelManager
             SubDir: Path.Combine("sherpa", "zipformer-ko"),
             Files: new[]
             {
-                new ModelFileSpec("encoder-epoch-99-avg-1.int8.onnx", "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-korean-2024-06-16/resolve/main/encoder-epoch-99-avg-1.int8.onnx"),
-                new ModelFileSpec("decoder-epoch-99-avg-1.onnx", "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-korean-2024-06-16/resolve/main/decoder-epoch-99-avg-1.onnx"),
-                new ModelFileSpec("joiner-epoch-99-avg-1.int8.onnx", "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-korean-2024-06-16/resolve/main/joiner-epoch-99-avg-1.int8.onnx"),
-                new ModelFileSpec("tokens.txt", "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-korean-2024-06-16/resolve/main/tokens.txt")
+                new ModelFileSpec("encoder-epoch-99-avg-1.int8.onnx", "https://huggingface.co/k2-fsa/sherpa-onnx-streaming-zipformer-korean-2024-06-16/resolve/main/encoder-epoch-99-avg-1.int8.onnx"),
+                new ModelFileSpec("decoder-epoch-99-avg-1.onnx", "https://huggingface.co/k2-fsa/sherpa-onnx-streaming-zipformer-korean-2024-06-16/resolve/main/decoder-epoch-99-avg-1.onnx"),
+                new ModelFileSpec("joiner-epoch-99-avg-1.int8.onnx", "https://huggingface.co/k2-fsa/sherpa-onnx-streaming-zipformer-korean-2024-06-16/resolve/main/joiner-epoch-99-avg-1.int8.onnx"),
+                new ModelFileSpec("tokens.txt", "https://huggingface.co/k2-fsa/sherpa-onnx-streaming-zipformer-korean-2024-06-16/resolve/main/tokens.txt")
             },
-            ApproxSizeText: "~85 MB"
+            ApproxSizeText: "~135 MiB"
+        ),
+        new(
+            Key: "ggml-tiny",
+            Category: "실시간 Whisper",
+            DisplayName: "Whisper tiny (다국어 · 경량)",
+            SubDir: Path.Combine("whisper", "ggml-tiny"),
+            Files: new[] { new ModelFileSpec("ggml-tiny.bin", "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin") },
+            ApproxSizeText: "~74 MiB"
         ),
         new(
             Key: "ggml-base",

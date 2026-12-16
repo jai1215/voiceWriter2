@@ -47,7 +47,7 @@ MODEL_CATALOG: dict[str, ModelSpec] = {
     "zipformer-ko": ModelSpec(
         key="zipformer-ko",
         display_name="한국어 Zipformer (0.5초 스트리밍 ONNX int8)",
-        repo_id="csukuangfj/sherpa-onnx-streaming-zipformer-korean-2024-06-16",
+        repo_id="k2-fsa/sherpa-onnx-streaming-zipformer-korean-2024-06-16",
         local_subdir="sherpa/zipformer-ko",
         required_files=(
             "encoder-epoch-99-avg-1.int8.onnx",
@@ -63,12 +63,12 @@ MODEL_CATALOG: dict[str, ModelSpec] = {
         local_subdir="translation/quickmt-en-ko",
         required_files=(
             "model.bin",
-            "shared_vocabulary.json",
+            "source_vocabulary.json",
+            "target_vocabulary.json",
             "config.json",
             "src.spm.model",
             "tgt.spm.model",
         ),
-        optional_files=("source_vocabulary.json", "target_vocabulary.json", "vocabulary.json"),
     ),
 }
 
@@ -103,11 +103,9 @@ def is_model_ready(paths: AppPaths, key: str) -> bool:
     if key in MODEL_CATALOG:
         spec = MODEL_CATALOG[key]
         if key == "quickmt-en-ko":
-            has_bin = (mdir / "model.bin").exists()
-            has_spm = (mdir / "src.spm.model").exists() or any(mdir.glob("*.spm*")) or any(
-                mdir.glob("*.model")
-            )
-            return has_bin and has_spm
+            # 기존 공유 어휘 버전도 계속 인식한다.
+            if (mdir / "shared_vocabulary.json").is_file():
+                return all((mdir / f).is_file() for f in spec.required_files if "vocabulary" not in f)
         return all((mdir / f).exists() for f in spec.required_files)
     # Whisper 계열
     return (mdir / "model.bin").exists() and (mdir / "config.json").exists()
@@ -167,24 +165,8 @@ def ensure_catalog_model(
     if progress_cb:
         progress_cb(f"{spec.display_name} 모델 다운로드 중...")
 
-    from huggingface_hub import hf_hub_download, snapshot_download
-
-    if key == "quickmt-en-ko":
-        # QuickMT 저장소는 파일 구성이 버전마다 약간 다를 수 있어 필요한 패턴을 받는다.
-        snapshot_download(
-            repo_id=spec.repo_id,
-            local_dir=str(mdir),
-            allow_patterns=["*.bin", "*.json", "*.model", "*.spm*", "*.txt", "eole-model/*"],
-        )
-        # 하위 폴더에 들어간 파일이 있으면 루트로 정리
-        for sub in mdir.rglob("model.bin"):
-            if sub.parent != mdir:
-                for child in sub.parent.iterdir():
-                    target = mdir / child.name
-                    if child.is_file() and not target.exists():
-                        child.replace(target)
-                break
-        return mdir
+    # QuickMT도 추론 파일만 받는다. eole-model/의 학습 가중치와 optimizer는 불필요하다.
+    from huggingface_hub import hf_hub_download
 
     for fname in spec.required_files:
         target = mdir / fname

@@ -7,6 +7,8 @@ import threading
 import time
 from typing import Any, Callable
 
+import numpy as np
+
 from voicewriter.chunks import LiveAudioBuffer, LiveSegmentMerger
 from voicewriter.config import AppPaths, AppSettings, LIVE_FINALIZE_TIMEOUT_SEC
 from voicewriter.fast_stt import BaseLiveSTTEngine, create_live_stt_engine, pcm16_to_float16k
@@ -50,12 +52,10 @@ class LiveTranscriber:
 
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
-        self._start_monotonic = time.monotonic()
-        self._latest_elapsed = 0.0
+        self._last_received: dict[str, float] = {}
         self._last_error: str = ""
 
     def start(self) -> None:
-        self._start_monotonic = time.monotonic()
         if self.settings.translate_en_to_ko:
             self._translator = LiveTranslationWorker(
                 self.session_id,
@@ -84,7 +84,6 @@ class LiveTranscriber:
         """오디오 녹음 콜백에서 호출된다. 빠르게 16kHz 변환 후 입력별 버퍼에 추가한다."""
         if self._stop_event.is_set():
             return
-        self._latest_elapsed = max(self._latest_elapsed, elapsed_sec)
         audio_16k = pcm16_to_float16k(pcm_bytes, sample_rate, channels)
         if audio_16k.size == 0:
             return
@@ -92,7 +91,8 @@ class LiveTranscriber:
         if buf is None:
             buf = LiveAudioBuffer(source=source)
             self._buffers[source] = buf
-        buf.append(audio_16k)
+        self._last_received[source] = time.monotonic()
+        buf.append(audio_16k, elapsed_sec, streaming=self.settings.live_model == "zipformer-ko")
 
     def stop_async(self) -> None:
         """녹음 종료 후 백그라운드에서 미처리 자막을 제한 시간 내 정리하고 저장한다 (명세서 5.1, 6장)."""
@@ -115,6 +115,8 @@ class LiveTranscriber:
                 segments = self._merger.get_segments()
 
             self._save_live_snapshot(segments)
+            if self._translator is not None:
+                self._save_live_snapshot(segments, translated=True)
             if self.on_segments_updated is not None:
                 self.on_segments_updated(self.session_id, segments, 0.0)
         except Exception as exc:
@@ -170,37 +172,25 @@ class LiveTranscriber:
     def _process_buffers_once(self, *, final_pass: bool = False) -> None:
         if self._engine is None:
             return
-        now_elapsed = max(self._latest_elapsed, time.monotonic() - self._start_monotonic)
-
         for source, buf in list(self._buffers.items()):
             try:
+                received = self._last_received.get(source, time.monotonic())
                 if self._engine.is_streaming:
-                    audio, start_s, end_s = buf.pop_new_audio()
-                    if audio.size < 800 and not final_pass:
+                    audio, start_s, end_s = buf.pop_new_audio(min_samples=1 if final_pass else 800)
+                    if not audio.size and (not final_pass or source not in self._streams):
                         continue
                     stream = self._streams.get(source)
                     if stream is None:
                         stream = self._engine.create_stream()
                         self._streams[source] = stream
-                    text = self._engine.feed_stream(stream, audio)
-                    if text:
-                        segs = self._merger.update_from_window(
-                            source=source,
-                            start_sec=start_s,
-                            end_sec=end_s,
-                            text=text,
-                            provisional=not final_pass,
-                        )
-                        latency = max(0.0, now_elapsed - end_s)
-                        self._on_new_segments(segs, latency)
+                    text, endpoint = self._engine.feed_stream(stream, audio, final=final_pass)
+                    if text or endpoint:
+                        segs = self._merger.update_from_stream(source, start_s, end_s, text, endpoint)
+                        self._on_new_segments(segs, time.monotonic() - received)
                 else:
-                    audio, start_s, end_s, new_samples = buf.snapshot_window()
-                    if new_samples < 3200 and not final_pass:
-                        continue
-                    # 처리가 심하게 밀린 경우(> 16초 지연) 생략 안내 표시 (명세서 6장)
-                    if (now_elapsed - end_s) > 16.0 and not final_pass:
-                        segs = self._merger.add_skipped_notice(source, start_s, end_s)
-                        self._on_new_segments(segs, max(0.0, now_elapsed - end_s))
+                    audio, start_s, end_s, new_samples = buf.snapshot_window(min_samples=1 if final_pass else 3200)
+                    # 짧고 작은 발화도 살리기 위해 새 구간의 100ms 단위 에너지를 확인한다.
+                    if not new_samples or not _has_signal(audio[-new_samples:]):
                         continue
                     res = self._engine.transcribe_window(audio, language=self.settings.language)
                     if res.text:
@@ -211,8 +201,7 @@ class LiveTranscriber:
                             text=res.text,
                             provisional=not final_pass,
                         )
-                        latency = max(0.0, (time.monotonic() - self._start_monotonic) - end_s)
-                        self._on_new_segments(segs, latency)
+                        self._on_new_segments(segs, time.monotonic() - received)
             except Exception as exc:
                 logger.exception("실시간 자막 추론 오류(%s/%s)", self.session_id, source)
                 self._emit_error(
@@ -260,3 +249,11 @@ class LiveTranscriber:
     def _emit_error(self, session_id: str, message: str) -> None:
         if self.on_error is not None:
             self.on_error(session_id, message)
+
+
+def _has_signal(samples: np.ndarray) -> bool:
+    for start in range(0, samples.size, 1600):
+        block = samples[start : start + 1600]
+        if np.dot(block, block) >= block.size * 0.001 ** 2:
+            return True
+    return False

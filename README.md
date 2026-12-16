@@ -4,13 +4,24 @@ Windows 10/11 (64비트) 환경에서 **마이크와 PC 재생 소리(WASAPI Loo
 
 > **참고**: Git 저장소에는 소스 코드와 실행 환경 설정만 포함되며, 대용량 AI 모델 파일(`data/models/`)과 녹음 파일(`data/recordings/`)은 포함되지 않습니다. 필요한 모델은 앱 상단의 **`모델 관리`** 창에서 직접 설치·삭제할 수 있습니다.
 
+## 노트북에서 시작하기
+
+| 사용 환경 | 실시간 모델 | 시작 설정 |
+|---|---|---|
+| CPU로 영어 회의 번역 | 네이티브 Moonshine Base 또는 Python Whisper tiny | 영어, 1초, QuickMT 켜기 |
+| CPU로 한국어 자막 | 한국어 Zipformer | 한국어, 0.5초 고정. 오타가 많으면 SenseVoice도 비교 |
+| 한국어와 영어를 번갈아 사용 | SenseVoice 또는 Whisper | 자동 감지. 번역을 켜면 언어가 영어로 바뀌므로 확인 |
+| CUDA 사용 가능한 Python 환경에서 한국어 정확도 우선 | Whisper small | 한국어, 1초. 긴 회의에서는 온도와 지연도 확인 |
+
+사용하지 않는 입력을 끄면 추론량을 줄일 수 있습니다. 저전력 CPU에서는 실시간 자막에 작은 모델을 쓰고, 정확도가 필요한 녹음만 종료 후 Whisper small로 다시 변환하는 것을 권장합니다. [측정 결과와 재현 방법](BENCHMARKS.md)을 참고하세요.
+
 ---
 
 ## 주요 기능
 
 - **WASAPI 동시 녹음 & 일시정지**: 마이크 + PC 소리(Loopback) 동시 녹음, 무음 구간 패딩, 실시간 음량 미터, **`⏸ 일시정지` / `▶ 재개`**
 - **최신 실시간 STT 모델 + 10초 오버랩 보정**:
-  - **Moonshine Streaming Medium (245M · 기본)**, **SenseVoice Small**, **NVIDIA Parakeet TDT 0.6B v3**, **한국어 Zipformer**, **Whisper 계열**
+  - 기본 모델은 Python의 Moonshine Streaming Medium과 네이티브의 Moonshine Base(영어 전용)로 다릅니다. 두 버전 모두 SenseVoice Small, NVIDIA Parakeet TDT 0.6B v3, 한국어 Zipformer, Whisper tiny 등을 지원합니다.
   - 10초 슬라이딩 오버랩 경계 보정 및 한 줄 내 **확정 정체 / 미확정 *italic* 체** 표시
 - **동시 작업 & 기록 목록 인라인 변환**:
   - 종료 후 자동 변환 기본 꺼짐 → 왼쪽 기록 목록 각 항목의 **`변환하기`** 버튼으로 원하는 기록만 선택 변환
@@ -51,7 +62,7 @@ pytest -v
 
 ### 방법 2. Windows 네이티브 앱 (`native_app/` — C# WPF .NET 8, 모델 제외 ~83 MB / ZIP ~27 MB)
 
-Python 설치 없이 Windows에서 바로 실행할 수 있는 네이티브 `.exe` 버전입니다.
+앱과 받아쓰기는 Python 없이 실행할 수 있습니다. QuickMT 번역에는 PATH에서 실행되는 Python과 `python -m pip install ctranslate2 sentencepiece`가 필요합니다. Python 없이 번역할 때는 모델 관리에서 NLLB-200 ONNX를 설치해 선택하세요.
 
 #### 요구 환경
 - **실행 시**: Windows 10/11 64비트 + [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0)
@@ -65,6 +76,8 @@ dotnet run --project native_app/VoiceWriterNative.csproj -c Release
 # 포터블 폴더 및 ZIP 생성 (모델 미포함, ~83 MB / ZIP ~27 MB)
 powershell -ExecutionPolicy Bypass -File native_app/publish_portable.ps1
 ```
+
+기존 포터블 앱 또는 ZIP이 있으면 `native_app/publish/<빌드 시각>/` 아래에 새 폴더와 ZIP을 만듭니다. 기존 폴더의 모델과 녹음은 그대로 보존되며 새 실행 폴더에서는 별도의 `data/`를 사용합니다.
 
 ---
 

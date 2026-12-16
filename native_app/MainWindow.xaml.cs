@@ -168,10 +168,11 @@ public partial class MainWindow : Window
 
         var liveDefs = new (string Key, string Name)[]
         {
-            ("moonshine-v2-medium", "Moonshine v2 Medium (245M · 기본)"),
+            ("moonshine-v2-medium", "Moonshine Base (영어 전용 · 기본)"),
             ("sensevoice", "SenseVoice (다국어 · 초고속)"),
             ("parakeet-tdt-v3", "Parakeet TDT v3 (0.6B · 최신)"),
             ("zipformer-ko", "한국어 Zipformer (0.5초 스트리밍)"),
+            ("ggml-tiny", "Whisper tiny (다국어 · 경량)"),
             ("ggml-base", "Whisper base (Vulkan GPU)"),
             ("ggml-small", "Whisper small (Vulkan GPU)"),
             ("ggml-large-v3-turbo", "Whisper large-v3-turbo")
@@ -366,7 +367,15 @@ public partial class MainWindow : Window
             }
             SelectCombo(CmbLanguage, "en");
             if (GetComboValue(CmbLiveModel, "") == "zipformer-ko")
-                SelectCombo(CmbLiveModel, "sensevoice");
+            {
+                var english = CmbLiveModel.Items.OfType<ComboItem>()
+                    .FirstOrDefault(item => item.IsEnabled && item.Value != "zipformer-ko");
+                if (english is not null)
+                {
+                    CmbLiveModel.SelectedItem = english;
+                    SelectCombo(CmbLiveInterval, "1.0");
+                }
+            }
         }
     }
 
@@ -414,6 +423,11 @@ public partial class MainWindow : Window
             if (r == MessageBoxResult.Yes)
                 BtnModelManager_Click(this, new RoutedEventArgs());
             return;
+        }
+        if (settings.LiveEnabled && settings.LiveModel == "moonshine-v2-medium" && settings.Language == "ko")
+        {
+            var answer = MessageBox.Show(this, "Moonshine Base는 영어 전용입니다. 한국어 자막에는 Zipformer, SenseVoice 또는 Whisper를 권장합니다.\n현재 설정으로 녹음을 계속할까요?", "모델 확인", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            if (answer != MessageBoxResult.Yes) return;
         }
         if (settings.LiveEnabled && settings.LiveModel == "zipformer-ko" && settings.Language == "en")
         {
@@ -605,8 +619,8 @@ public partial class MainWindow : Window
     {
         if (sid != _viewedSessionId) return;
         SetTranscriptView(segs, ChkTranslate.IsChecked == true);
-        if (sid == _recordingSessionId)
-            TxtLiveLatency.Text = $"자막 지연: {latency:F1}초";
+        if (sid == _recordingSessionId && latency > 0)
+            TxtLiveLatency.Text = $"자막 지연: {latency:F2}초";
     }
 
     private void OnLiveFinalized(string sid)

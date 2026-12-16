@@ -61,7 +61,7 @@ from voicewriter.config import (
 )
 from voicewriter.jobs import JobManager
 from voicewriter.live import LiveTranscriber
-from voicewriter.models import delete_model, list_manageable_models
+from voicewriter.models import delete_model, is_model_ready, list_manageable_models
 from voicewriter.runtime import get_app_paths, open_in_explorer, setup_logging
 from voicewriter.storage import SessionStorage, format_duration_hms, format_timestamp
 from voicewriter.transcript_table import TranscriptTableWidget
@@ -959,11 +959,16 @@ class VoiceWriterWindow(QMainWindow):
         self.btn_toggle_settings.setText("설정 접기 ▴" if checked else "설정 펼치기 ▾")
 
     def _on_translate_toggled(self, checked: bool) -> None:
-        """명세서 8장: 번역을 켜면 언어를 영어로 맞추고, 한국어 Zipformer면 SenseVoice로 변경."""
+        """번역을 켜면 영어로 맞추고 한국어 전용 모델은 설치된 영어 지원 모델로 변경한다."""
         if checked:
             self._set_combo_by_data(self.cmb_language, "en")
             if self.cmb_live_model.currentData() == "zipformer-ko":
-                self._set_combo_by_data(self.cmb_live_model, "sensevoice")
+                english = next(
+                    (key for key, _ in LIVE_MODEL_OPTIONS if key != "zipformer-ko" and is_model_ready(self.paths, key)),
+                    "sensevoice",
+                )
+                self._set_combo_by_data(self.cmb_live_model, english)
+                self._set_combo_by_data(self.cmb_live_interval, 1.0)
 
     def _on_live_model_changed(self) -> None:
         """한국어 Zipformer는 갱신 간격을 0.5초로 고정한다 (명세서 2장)."""
@@ -1144,8 +1149,8 @@ class VoiceWriterWindow(QMainWindow):
             segments,
             show_translation=self.chk_translate.isChecked(),
         )
-        if session_id == self._recording_session_id:
-            self.lbl_live_latency.setText(f"자막 지연: {latency_sec:.1f}초")
+        if session_id == self._recording_session_id and latency_sec > 0:
+            self.lbl_live_latency.setText(f"자막 지연: {latency_sec:.2f}초")
 
     def _on_live_status(self, session_id: str, message: str) -> None:
         if session_id == self._recording_session_id:

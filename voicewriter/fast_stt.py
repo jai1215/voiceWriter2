@@ -127,7 +127,7 @@ class BaseLiveSTTEngine:
     def create_stream(self) -> Any:
         return None
 
-    def feed_stream(self, stream: Any, audio_16k: np.ndarray) -> str:
+    def feed_stream(self, stream: Any, audio_16k: np.ndarray, *, final: bool = False) -> tuple[str, bool]:
         raise NotImplementedError
 
     def close(self) -> None:
@@ -255,19 +255,23 @@ class ZipformerKoreanEngine(BaseLiveSTTEngine):
     def create_stream(self) -> Any:
         return self._recognizer.create_stream()
 
-    def feed_stream(self, stream: Any, audio_16k: np.ndarray) -> str:
+    def feed_stream(self, stream: Any, audio_16k: np.ndarray, *, final: bool = False) -> tuple[str, bool]:
         if audio_16k.size > 0:
-            stream.accept_waveform(16000, audio_16k.astype(np.float32))
+            stream.accept_waveform(16000, audio_16k)
+        if final:
+            stream.accept_waveform(16000, np.zeros(8000, dtype=np.float32))
+            stream.input_finished()
         while self._recognizer.is_ready(stream):
             self._recognizer.decode_stream(stream)
         text = self._recognizer.get_result(stream)
-        if self._recognizer.is_endpoint(stream):
+        endpoint = final or self._recognizer.is_endpoint(stream)
+        if endpoint and not final:
             self._recognizer.reset(stream)
-        return " ".join((text or "").split()).strip()
+        return " ".join((text or "").split()).strip(), endpoint
 
     def transcribe_window(self, audio_16k: np.ndarray, language: str = "ko") -> STTResult:
         st = self.create_stream()
-        text = self.feed_stream(st, audio_16k)
+        text, _ = self.feed_stream(st, audio_16k, final=True)
         return STTResult(text=text, words=[], language="ko", compute=self.compute.to_dict())
 
 
